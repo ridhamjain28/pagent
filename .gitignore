@@ -1,0 +1,15 @@
+.env
+.env.local
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+node_modules/
+dist/
+.vercel/
+.DS_Store
