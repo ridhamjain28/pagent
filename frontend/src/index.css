@@ -62,11 +62,17 @@
 }
 
 html,
-body,
-#root {
-  height: 100%;
+body {
+  min-height: 100%;
+  width: 100%;
   margin: 0;
   padding: 0;
+  overflow-x: hidden;
+}
+
+#root {
+  min-height: 100dvh;
+  width: 100%;
 }
 
 body {
@@ -119,8 +125,7 @@ button {
 /* Layout */
 .app-shell {
   display: flex;
-  height: 100vh;
-  overflow: hidden;
+  min-height: 100dvh;
 }
 
 .sidebar {
@@ -561,13 +566,15 @@ button {
 
 /* Native <dialog> Modals */
 dialog.modal-dialog {
+  position: fixed;
+  inset: 0;
   border: 1px solid var(--border-strong);
   border-radius: 14px;
   background: var(--bg-surface);
   color: var(--text-primary);
   padding: 24px;
   width: min(600px, calc(100vw - 32px));
-  max-height: 90vh;
+  max-height: 90dvh;
   overflow-y: auto;
   box-shadow: var(--shadow-md);
   margin: auto;
