@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Loader2 } from 'lucide-react'
+import { Loader2, Menu } from 'lucide-react'
 import { api, getAuthToken, setAuthToken, setOnUnauthorized } from './api/client'
 import { AuthScreen } from './components/AuthScreen'
 import { CaptureModal } from './components/CaptureModal'
@@ -58,6 +58,7 @@ export function App() {
   const [healthError, setHealthError] = useState(false)
   const [captureOpen, setCaptureOpen] = useState(false)
   const [intakeOpen, setIntakeOpen] = useState(false)
+  const [mobileNavOpen, setMobileNavOpen] = useState(false)
   const [refreshToken, setRefreshToken] = useState(0)
   const [toasts, setToasts] = useState<ToastItem[]>([])
 
@@ -181,16 +182,37 @@ export function App() {
         onToggleTheme={() => setTheme((t) => (t === 'dark' ? 'light' : 'dark'))}
         health={health}
         healthError={healthError}
-        onOpenCapture={() => setCaptureOpen(true)}
-        onOpenTutorial={() => setTutorialOpen(true)}
+        onOpenCapture={() => {
+          setCaptureOpen(true)
+          setMobileNavOpen(false)
+        }}
+        onOpenTutorial={() => {
+          setTutorialOpen(true)
+          setMobileNavOpen(false)
+        }}
         onLogout={handleLogout}
+        mobileOpen={mobileNavOpen}
+        onCloseMobile={() => setMobileNavOpen(false)}
       />
 
-      <main className="main-area">
+      <main className="main-area" onClick={() => mobileNavOpen && setMobileNavOpen(false)}>
         <header className="topbar">
-          <div className="topbar-title">
-            <h2>{header.title}</h2>
-            <p>{header.subtitle}</p>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+            <button
+              type="button"
+              className="btn btn-sm mobile-menu-btn"
+              onClick={(e) => {
+                e.stopPropagation()
+                setMobileNavOpen((o) => !o)
+              }}
+              aria-label="Toggle navigation"
+            >
+              <Menu size={16} />
+            </button>
+            <div className="topbar-title">
+              <h2>{header.title}</h2>
+              <p>{header.subtitle}</p>
+            </div>
           </div>
         </header>
 

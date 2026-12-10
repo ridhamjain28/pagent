@@ -22,8 +22,13 @@ _bearer_scheme = HTTPBearer(auto_error=False)
 
 
 def _get_auth_secret() -> bytes:
-    secret = get_settings().auth_secret or os.getenv("PAGENT_AUTH_SECRET") or _RUNTIME_FALLBACK_SECRET
-    return secret.encode("utf-8")
+    secret = get_settings().auth_secret or os.getenv("PAGENT_AUTH_SECRET")
+    if secret:
+        return secret.encode("utf-8")
+    if os.getenv("VERCEL"):
+        seed = os.getenv("VERCEL_PROJECT_ID") or os.getenv("VERCEL_URL") or "pagent-vercel-default"
+        return hashlib.sha256(f"pagent-auth:{seed}".encode("utf-8")).digest()
+    return _RUNTIME_FALLBACK_SECRET.encode("utf-8")
 
 
 def hash_password(password: str, salt: bytes | None = None) -> str:

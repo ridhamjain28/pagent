@@ -15,7 +15,7 @@ import type {
   SyncResult,
 } from '../types'
 
-const BASE_URL = (import.meta.env.VITE_API_URL || 'http://127.0.0.1:8000/api').replace(/\/+$/, '')
+const BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
 const TOKEN_KEY = 'pagent_auth_token'
 
 let onUnauthorizedHandler: (() => void) | null = null
@@ -50,7 +50,14 @@ async function request<T>(path: string, options: RequestInit = {}, skipAuth = fa
     ...(options.headers as Record<string, string> | undefined),
   }
 
-  const res = await fetch(url, { ...options, headers })
+  let res: Response
+  try {
+    res = await fetch(url, { ...options, headers })
+  } catch {
+    throw new Error(
+      'Unable to reach the pagent API server. Check that the backend is running or your network connection is active.'
+    )
+  }
   if (res.status === 401 && !skipAuth) {
     setAuthToken(null)
     if (onUnauthorizedHandler) onUnauthorizedHandler()

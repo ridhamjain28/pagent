@@ -49,6 +49,7 @@ async def lifespan(_app: FastAPI):
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    db.init_db(settings.db_path)
     app = FastAPI(
         title="pagent API",
         description="Private Agent — Personal Intelligence & Networking System",

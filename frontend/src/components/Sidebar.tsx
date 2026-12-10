@@ -24,6 +24,8 @@ interface SidebarProps {
   onOpenCapture: () => void
   onOpenTutorial: () => void
   onLogout: () => void
+  mobileOpen?: boolean
+  onCloseMobile?: () => void
 }
 
 const NAV_ITEMS: { id: NavView; label: string; icon: typeof Activity }[] = [
@@ -46,9 +48,11 @@ export function Sidebar({
   onOpenCapture,
   onOpenTutorial,
   onLogout,
+  mobileOpen = false,
+  onCloseMobile,
 }: SidebarProps) {
   return (
-    <aside className="sidebar">
+    <aside className={`sidebar ${mobileOpen ? 'open' : ''}`}>
       <div className="brand">
         <div className="brand-mark">PA</div>
         <div className="brand-text">
@@ -70,7 +74,10 @@ export function Sidebar({
             <button
               key={item.id}
               className={`nav-item ${active ? 'active' : ''}`}
-              onClick={() => onSelectView(item.id)}
+              onClick={() => {
+                onSelectView(item.id)
+                onCloseMobile?.()
+              }}
             >
               <Icon size={17} />
               <span>{item.label}</span>

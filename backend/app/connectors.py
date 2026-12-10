@@ -11,7 +11,7 @@ from urllib.parse import quote_plus
 import feedparser
 import httpx
 
-USER_AGENT = "NEXUS-PersonalIntelligence/1.0 (+https://github.com/nexus-local)"
+USER_AGENT = "pagent-PrivateAgent/1.0 (+https://github.com/pagent)"
 TAG_RE = re.compile(r"<[^>]+>")
 WHITESPACE_RE = re.compile(r"\s+")
 
