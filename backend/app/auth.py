@@ -11,6 +11,7 @@ import secrets
 import time
 from typing import Any
 
+from cryptography.fernet import Fernet
 from fastapi import Depends, HTTPException, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
@@ -29,6 +30,76 @@ def _get_auth_secret() -> bytes:
         seed = os.getenv("VERCEL_PROJECT_ID") or os.getenv("VERCEL_URL") or "pagent-vercel-default"
         return hashlib.sha256(f"pagent-auth:{seed}".encode("utf-8")).digest()
     return _RUNTIME_FALLBACK_SECRET.encode("utf-8")
+
+
+def _get_fernet() -> Fernet:
+    digest = hashlib.sha256(_get_auth_secret()).digest()
+    return Fernet(base64.urlsafe_b64encode(digest))
+
+
+def encrypt_secret(plaintext: str | None) -> str:
+    """Encrypt a user API key with Fernet derived from PAGENT_AUTH_SECRET."""
+    clean = (plaintext or "").strip()
+    if not clean:
+        return ""
+    return _get_fernet().encrypt(clean.encode("utf-8")).decode("ascii")
+
+
+def decrypt_secret(ciphertext: str | None) -> str:
+    """Decrypt a stored Fernet ciphertext; return empty string on failure."""
+    clean = (ciphertext or "").strip()
+    if not clean:
+        return ""
+    try:
+        return _get_fernet().decrypt(clean.encode("ascii")).decode("utf-8")
+    except Exception:
+        return ""
+
+
+def mask_secret(plaintext: str | None) -> str | None:
+    """Return a masked key hint like 'sk-or-...3265d', or None if empty."""
+    clean = (plaintext or "").strip()
+    if not clean:
+        return None
+    if len(clean) <= 10:
+        return "***" + clean[-2:] if len(clean) >= 3 else "***"
+    return f"{clean[:6]}...{clean[-5:]}"
+
+
+def _get_fernet():
+    from cryptography.fernet import Fernet
+
+    key = base64.urlsafe_b64encode(hashlib.sha256(_get_auth_secret()).digest())
+    return Fernet(key)
+
+
+def encrypt_secret(plaintext: str) -> str:
+    """Encrypt a user API key with Fernet (key derived from PAGENT_AUTH_SECRET)."""
+    clean = (plaintext or "").strip()
+    if not clean:
+        return ""
+    return _get_fernet().encrypt(clean.encode("utf-8")).decode("ascii")
+
+
+def decrypt_secret(ciphertext: str) -> str:
+    """Decrypt a stored Fernet-encrypted API key; return empty string if invalid/empty."""
+    clean = (ciphertext or "").strip()
+    if not clean:
+        return ""
+    try:
+        return _get_fernet().decrypt(clean.encode("ascii")).decode("utf-8")
+    except Exception:
+        return ""
+
+
+def mask_secret(plaintext: str) -> str:
+    """Return a safe masked hint like 'sk-or-...3265d' without exposing the secret."""
+    s = (plaintext or "").strip()
+    if not s:
+        return ""
+    if len(s) <= 10:
+        return "*" * len(s)
+    return f"{s[:6]}...{s[-5:]}"
 
 
 def hash_password(password: str, salt: bytes | None = None) -> str:

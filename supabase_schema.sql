@@ -138,3 +138,15 @@ CREATE TABLE IF NOT EXISTS feedback_memory (
     topics TEXT NOT NULL DEFAULT '[]',
     created_at TEXT NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS user_keys (
+    user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+    preferred_provider TEXT NOT NULL DEFAULT 'auto',
+    preferred_model TEXT NOT NULL DEFAULT '',
+    openrouter_api_key_enc TEXT NOT NULL DEFAULT '',
+    gemini_api_key_enc TEXT NOT NULL DEFAULT '',
+    openai_api_key_enc TEXT NOT NULL DEFAULT '',
+    anthropic_api_key_enc TEXT NOT NULL DEFAULT '',
+    gnews_api_key_enc TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL
+);

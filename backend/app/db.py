@@ -335,6 +335,18 @@ def init_db(db_path: str | None = None) -> str:
                 topics TEXT NOT NULL DEFAULT '[]',
                 created_at TEXT NOT NULL
             );
+
+            CREATE TABLE IF NOT EXISTS user_keys (
+                user_id INTEGER PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+                preferred_provider TEXT NOT NULL DEFAULT 'auto',
+                preferred_model TEXT NOT NULL DEFAULT '',
+                openrouter_api_key_enc TEXT NOT NULL DEFAULT '',
+                gemini_api_key_enc TEXT NOT NULL DEFAULT '',
+                openai_api_key_enc TEXT NOT NULL DEFAULT '',
+                anthropic_api_key_enc TEXT NOT NULL DEFAULT '',
+                gnews_api_key_enc TEXT NOT NULL DEFAULT '',
+                updated_at TEXT NOT NULL
+            );
             """
         )
 
@@ -1141,3 +1153,157 @@ def list_swarm_runs(conn: Any, user_id: int, limit: int = 10) -> list[dict[str, 
         (user_id, limit),
     ).fetchall()
     return [r for r in (get_swarm_run(conn, user_id, row["id"]) for row in rows) if r is not None]
+
+
+KEY_PROVIDER_COLUMNS = {
+    "openrouter": "openrouter_api_key_enc",
+    "gemini": "gemini_api_key_enc",
+    "openai": "openai_api_key_enc",
+    "anthropic": "anthropic_api_key_enc",
+    "gnews": "gnews_api_key_enc",
+}
+
+
+def get_decrypted_user_keys(conn: Any, user_id: int) -> dict[str, str]:
+    """Return decrypted user API keys and preferences for internal runtime use only."""
+    from app.auth import decrypt_secret
+
+    row = conn.execute("SELECT * FROM user_keys WHERE user_id = ?", (user_id,)).fetchone()
+    if not row:
+        return {
+            "preferred_provider": "auto",
+            "preferred_model": "",
+            "openrouter_api_key": "",
+            "gemini_api_key": "",
+            "openai_api_key": "",
+            "anthropic_api_key": "",
+            "gnews_api_key": "",
+        }
+    return {
+        "preferred_provider": row["preferred_provider"] or "auto",
+        "preferred_model": row["preferred_model"] or "",
+        "openrouter_api_key": decrypt_secret(row["openrouter_api_key_enc"]),
+        "gemini_api_key": decrypt_secret(row["gemini_api_key_enc"]),
+        "openai_api_key": decrypt_secret(row["openai_api_key_enc"]),
+        "anthropic_api_key": decrypt_secret(row["anthropic_api_key_enc"]),
+        "gnews_api_key": decrypt_secret(row["gnews_api_key_enc"]),
+    }
+
+
+def get_user_keys_status(conn: Any, user_id: int) -> dict[str, Any]:
+    """Return masked key status (never raw keys) for the given user."""
+    from app.auth import decrypt_secret, mask_secret
+
+    row = conn.execute("SELECT * FROM user_keys WHERE user_id = ?", (user_id,)).fetchone()
+    if not row:
+        empty_providers = {
+            p: {"configured": False, "hint": None}
+            for p in KEY_PROVIDER_COLUMNS
+        }
+        res: dict[str, Any] = {
+            "preferred_provider": "auto",
+            "preferred_model": None,
+            "providers": empty_providers,
+            "updated_at": None,
+        }
+        for p, slot in empty_providers.items():
+            res[p] = slot
+            res[f"{p}_configured"] = False
+            res[f"{p}_hint"] = None
+        return res
+
+    providers: dict[str, dict[str, Any]] = {}
+    for p, col in KEY_PROVIDER_COLUMNS.items():
+        dec = decrypt_secret(row[col])
+        providers[p] = {
+            "configured": bool(dec),
+            "hint": mask_secret(dec) if dec else None,
+        }
+    res = {
+        "preferred_provider": row["preferred_provider"] or "auto",
+        "preferred_model": (row["preferred_model"] or None),
+        "providers": providers,
+        "updated_at": row["updated_at"],
+    }
+    for p, slot in providers.items():
+        res[p] = slot
+        res[f"{p}_configured"] = slot["configured"]
+        res[f"{p}_hint"] = slot["hint"]
+    return res
+
+
+def upsert_user_keys(conn: Any, user_id: int, payload: dict[str, Any]) -> dict[str, Any]:
+    """Insert or update encrypted user API keys and provider preferences."""
+    from app.auth import encrypt_secret
+
+    now = utc_now()
+    existing = conn.execute("SELECT * FROM user_keys WHERE user_id = ?", (user_id,)).fetchone()
+    if not existing:
+        conn.execute(
+            """
+            INSERT INTO user_keys (
+                user_id, preferred_provider, preferred_model,
+                openrouter_api_key_enc, gemini_api_key_enc, openai_api_key_enc,
+                anthropic_api_key_enc, gnews_api_key_enc, updated_at
+            ) VALUES (?, 'auto', '', '', '', '', '', '', ?)
+            """,
+            (user_id, now),
+        )
+        existing = conn.execute("SELECT * FROM user_keys WHERE user_id = ?", (user_id,)).fetchone()
+
+    pref_provider = (
+        payload["preferred_provider"]
+        if payload.get("preferred_provider") is not None
+        else existing["preferred_provider"]
+    )
+    pref_model = (
+        payload["preferred_model"].strip()
+        if payload.get("preferred_model") is not None
+        else existing["preferred_model"]
+    )
+
+    enc_values: dict[str, str] = {}
+    for p, col in KEY_PROVIDER_COLUMNS.items():
+        raw_val = payload.get(f"{p}_api_key")
+        if raw_val is not None and str(raw_val).strip():
+            enc_values[col] = encrypt_secret(str(raw_val).strip())
+        else:
+            enc_values[col] = existing[col]
+
+    conn.execute(
+        """
+        UPDATE user_keys SET
+            preferred_provider = ?, preferred_model = ?,
+            openrouter_api_key_enc = ?, gemini_api_key_enc = ?,
+            openai_api_key_enc = ?, anthropic_api_key_enc = ?,
+            gnews_api_key_enc = ?, updated_at = ?
+        WHERE user_id = ?
+        """,
+        (
+            pref_provider,
+            pref_model,
+            enc_values["openrouter_api_key_enc"],
+            enc_values["gemini_api_key_enc"],
+            enc_values["openai_api_key_enc"],
+            enc_values["anthropic_api_key_enc"],
+            enc_values["gnews_api_key_enc"],
+            now,
+            user_id,
+        ),
+    )
+    return get_user_keys_status(conn, user_id)
+
+
+def delete_user_key(conn: Any, user_id: int, provider: str) -> dict[str, Any]:
+    """Remove a single provider's encrypted key for the user."""
+    col = KEY_PROVIDER_COLUMNS.get(provider)
+    if not col:
+        raise ValueError(f"Unknown provider: {provider}")
+    now = utc_now()
+    existing = conn.execute("SELECT user_id FROM user_keys WHERE user_id = ?", (user_id,)).fetchone()
+    if existing:
+        conn.execute(
+            f"UPDATE user_keys SET {col} = '', updated_at = ? WHERE user_id = ?",
+            (now, user_id),
+        )
+    return get_user_keys_status(conn, user_id)

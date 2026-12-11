@@ -1,7 +1,15 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Database, Loader2, Save, Sparkles } from 'lucide-react'
+import { Database, KeyRound, Loader2, Save, Shield, Sparkles, Trash2 } from 'lucide-react'
 import { api } from '../api/client'
-import { asList, type HealthStatus, type Profile } from '../types'
+import {
+  asList,
+  type HealthStatus,
+  type KeyProvider,
+  type KeySlotStatus,
+  type Profile,
+  type UserKeysStatus,
+  type UserKeysUpdate,
+} from '../types'
 
 interface SettingsViewProps {
   health: HealthStatus | null
@@ -16,12 +24,45 @@ function toList(value: string): string[] {
     .filter(Boolean)
 }
 
+const KEY_PROVIDERS: { id: KeyProvider; label: string; placeholder: string }[] = [
+  { id: 'openrouter', label: 'OpenRouter', placeholder: 'sk-or-v1-...' },
+  { id: 'gemini', label: 'Google Gemini', placeholder: 'AIza...' },
+  { id: 'openai', label: 'OpenAI', placeholder: 'sk-...' },
+  { id: 'anthropic', label: 'Anthropic', placeholder: 'sk-ant-...' },
+  { id: 'gnews', label: 'GNews.io', placeholder: 'gnews token...' },
+]
+
+function readKeySlot(status: UserKeysStatus | null, provider: KeyProvider): KeySlotStatus {
+  if (!status) return { configured: false }
+  const nested = status[provider]
+  if (nested && typeof nested === 'object') return nested
+  const cfg = status[`${provider}_configured` as keyof UserKeysStatus]
+  const hint = status[`${provider}_hint` as keyof UserKeysStatus]
+  return {
+    configured: Boolean(cfg),
+    hint: typeof hint === 'string' ? hint : null,
+  }
+}
+
 export function SettingsView({ health, onToast, refreshToken }: SettingsViewProps) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [savingKeys, setSavingKeys] = useState(false)
   const [parsing, setParsing] = useState(false)
   const [bioInput, setBioInput] = useState('')
   const [error, setError] = useState<string | null>(null)
+
+  // BYOK state
+  const [keysStatus, setKeysStatus] = useState<UserKeysStatus | null>(null)
+  const [preferredProvider, setPreferredProvider] = useState('auto')
+  const [preferredModel, setPreferredModel] = useState('')
+  const [keyInputs, setKeyInputs] = useState<Record<KeyProvider, string>>({
+    openrouter: '',
+    gemini: '',
+    openai: '',
+    anthropic: '',
+    gnews: '',
+  })
 
   const [name, setName] = useState('')
   const [headline, setHeadline] = useState('')
@@ -54,8 +95,16 @@ export function SettingsView({ health, onToast, refreshToken }: SettingsViewProp
       setLoading(true)
       setError(null)
       try {
-        const p = await api.getProfile()
+        const [p, k] = await Promise.all([
+          api.getProfile(),
+          api.getKeys().catch(() => null),
+        ])
         applyProfile(p)
+        if (k) {
+          setKeysStatus(k)
+          setPreferredProvider(k.preferred_provider || 'auto')
+          setPreferredModel(k.preferred_model || '')
+        }
       } catch (err) {
         setError(err instanceof Error ? err.message : 'Failed to load settings')
       } finally {
@@ -64,6 +113,43 @@ export function SettingsView({ health, onToast, refreshToken }: SettingsViewProp
     }
     load()
   }, [refreshToken])
+
+  const handleSaveKeys = async () => {
+    setSavingKeys(true)
+    try {
+      const payload: UserKeysUpdate = {
+        preferred_provider: preferredProvider,
+        preferred_model: preferredModel.trim() || null,
+      }
+      if (keyInputs.openrouter.trim()) payload.openrouter_api_key = keyInputs.openrouter.trim()
+      if (keyInputs.gemini.trim()) payload.gemini_api_key = keyInputs.gemini.trim()
+      if (keyInputs.openai.trim()) payload.openai_api_key = keyInputs.openai.trim()
+      if (keyInputs.anthropic.trim()) payload.anthropic_api_key = keyInputs.anthropic.trim()
+      if (keyInputs.gnews.trim()) payload.gnews_api_key = keyInputs.gnews.trim()
+
+      const updated = await api.updateKeys(payload)
+      setKeysStatus(updated)
+      setKeyInputs({ openrouter: '', gemini: '', openai: '', anthropic: '', gnews: '' })
+      onToast('API keys encrypted & saved to your account', 'success')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to save API keys', 'error')
+    } finally {
+      setSavingKeys(false)
+    }
+  }
+
+  const handleDeleteKey = async (provider: KeyProvider) => {
+    setSavingKeys(true)
+    try {
+      const updated = await api.deleteKey(provider)
+      setKeysStatus(updated)
+      onToast(`Removed ${provider} key`, 'success')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to remove key', 'error')
+    } finally {
+      setSavingKeys(false)
+    }
+  }
 
   const handleAutoFill = async () => {
     if (!bioInput.trim()) return
@@ -126,6 +212,139 @@ export function SettingsView({ health, onToast, refreshToken }: SettingsViewProp
 
   return (
     <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 920 }}>
+      {/* My AI & News API Keys (BYOK) */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'flex-start',
+            justifyContent: 'space-between',
+            gap: 12,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <KeyRound size={16} />
+              <h3 style={{ margin: 0, fontSize: 15 }}>My AI &amp; News API Keys</h3>
+            </div>
+            <p
+              style={{
+                margin: '4px 0 0',
+                fontSize: 12.5,
+                color: 'var(--text-secondary)',
+                display: 'flex',
+                alignItems: 'center',
+                gap: 6,
+              }}
+            >
+              <Shield size={13} color="var(--success)" />
+              Your API keys are encrypted and private to your account — no other user can see or
+              use them.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleSaveKeys}
+            disabled={savingKeys}
+          >
+            {savingKeys ? <Loader2 size={14} className="spin" /> : <Save size={14} />}
+            {savingKeys ? 'Saving Keys...' : 'Save My Keys'}
+          </button>
+        </div>
+
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
+          <div>
+            <label className="field-label" htmlFor="preferred-provider">
+              Preferred AI Provider
+            </label>
+            <select
+              id="preferred-provider"
+              className="select"
+              value={preferredProvider}
+              onChange={(e) => setPreferredProvider(e.target.value)}
+            >
+              <option value="auto">Auto (use my configured key)</option>
+              <option value="openrouter">OpenRouter</option>
+              <option value="gemini">Google Gemini</option>
+              <option value="openai">OpenAI</option>
+              <option value="anthropic">Anthropic</option>
+              <option value="ollama">Local Ollama</option>
+            </select>
+          </div>
+          <div>
+            <label className="field-label" htmlFor="preferred-model">
+              Model (optional)
+            </label>
+            <input
+              id="preferred-model"
+              className="input"
+              value={preferredModel}
+              onChange={(e) => setPreferredModel(e.target.value)}
+              placeholder="e.g. nvidia/nemotron-3-ultra-550b-a55b:free"
+            />
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {KEY_PROVIDERS.map((p) => {
+            const slot = readKeySlot(keysStatus, p.id)
+            return (
+              <div
+                key={p.id}
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'minmax(150px, 210px) 1fr auto',
+                  gap: 10,
+                  alignItems: 'center',
+                  padding: '8px 10px',
+                  borderRadius: 8,
+                  background: 'var(--bg-surface-elevated)',
+                  border: '1px solid var(--border-subtle)',
+                }}
+              >
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <span style={{ fontSize: 13, fontWeight: 600 }}>{p.label}</span>
+                  {slot.configured ? (
+                    <span className="badge badge-success" style={{ width: 'fit-content' }}>
+                      Configured {slot.hint ? `(${slot.hint})` : ''}
+                    </span>
+                  ) : (
+                    <span className="badge" style={{ width: 'fit-content' }}>
+                      Not set
+                    </span>
+                  )}
+                </div>
+
+                <input
+                  type="password"
+                  className="input"
+                  autoComplete="new-password"
+                  placeholder={slot.configured ? 'Paste new key to replace...' : p.placeholder}
+                  value={keyInputs[p.id]}
+                  onChange={(e) =>
+                    setKeyInputs((prev) => ({ ...prev, [p.id]: e.target.value }))
+                  }
+                />
+
+                {slot.configured && (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    disabled={savingKeys}
+                    onClick={() => handleDeleteKey(p.id)}
+                  >
+                    <Trash2 size={13} />
+                    Remove
+                  </button>
+                )}
+              </div>
+            )
+          })}
+        </div>
+      </div>
+
       {/* Cloud Persistence Status */}
       <div
         className="card"

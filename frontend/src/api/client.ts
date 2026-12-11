@@ -14,6 +14,8 @@ import type {
   ReplyTone,
   SwarmRun,
   SyncResult,
+  UserKeysStatus,
+  UserKeysUpdate,
 } from '../types'
 
 const ENCORE_GW = import.meta.env.VITE_ENCORE_GATEWAY_URL_API
@@ -123,6 +125,17 @@ export const api = {
     request<Profile>('/profile', {
       method: 'PUT',
       body: JSON.stringify(profile),
+    }),
+
+  getKeys: () => request<UserKeysStatus>('/keys'),
+  updateKeys: (payload: UserKeysUpdate) =>
+    request<UserKeysStatus>('/keys', {
+      method: 'PUT',
+      body: JSON.stringify(payload),
+    }),
+  deleteKey: (provider: string) =>
+    request<UserKeysStatus>(`/keys/${encodeURIComponent(provider)}`, {
+      method: 'DELETE',
     }),
   parseProfile: async (rawText: string): Promise<Profile> => {
     const res = await request<{ parsed_profile?: Profile } | Profile>('/profile/parse', {

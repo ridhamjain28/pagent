@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import httpx
 from dotenv import load_dotenv
@@ -200,4 +201,25 @@ def get_settings() -> Settings:
         auth_secret=os.getenv("PAGENT_AUTH_SECRET") or "",
         github_token=os.getenv("GITHUB_TOKEN") or None,
         gnews_api_key=os.getenv("GNEWS_API_KEY") or None,
+    )
+
+
+def resolve_user_settings(conn: Any, user_id: int) -> Settings:
+    """Merge server settings with a user's decrypted BYOK keys and preferences."""
+    from app import db
+
+    base = get_settings()
+    ukeys = db.get_decrypted_user_keys(conn, user_id)
+    pref_provider = ukeys["preferred_provider"]
+    llm_provider = base.llm_provider if pref_provider == "auto" else pref_provider
+    llm_model = ukeys["preferred_model"] or base.llm_model
+    return replace(
+        base,
+        openrouter_api_key=ukeys["openrouter_api_key"] or base.openrouter_api_key,
+        gemini_api_key=ukeys["gemini_api_key"] or base.gemini_api_key,
+        openai_api_key=ukeys["openai_api_key"] or base.openai_api_key,
+        anthropic_api_key=ukeys["anthropic_api_key"] or base.anthropic_api_key,
+        gnews_api_key=ukeys["gnews_api_key"] or base.gnews_api_key,
+        llm_provider=llm_provider,
+        llm_model=llm_model,
     )

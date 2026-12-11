@@ -320,3 +320,43 @@ class FeedbackMemorySummaryResponse(BaseModel):
     edited_count: int
     dismissed_count: int
     recent_lessons: list[FeedbackMemoryItem] = Field(default_factory=list)
+
+
+class KeySlotStatus(BaseModel):
+    configured: bool
+    hint: Optional[str] = None
+
+
+class UserKeysStatusResponse(BaseModel):
+    preferred_provider: str = "auto"
+    preferred_model: Optional[str] = None
+    providers: dict[str, KeySlotStatus] = Field(default_factory=dict)
+    openrouter: KeySlotStatus
+    gemini: KeySlotStatus
+    openai: KeySlotStatus
+    anthropic: KeySlotStatus
+    gnews: KeySlotStatus
+    openrouter_configured: bool = False
+    openrouter_hint: Optional[str] = None
+    gemini_configured: bool = False
+    gemini_hint: Optional[str] = None
+    openai_configured: bool = False
+    openai_hint: Optional[str] = None
+    anthropic_configured: bool = False
+    anthropic_hint: Optional[str] = None
+    gnews_configured: bool = False
+    gnews_hint: Optional[str] = None
+    updated_at: Optional[str] = None
+
+
+class UserKeysUpdateRequest(BaseModel):
+    preferred_provider: Optional[str] = None
+    preferred_model: Optional[str] = None
+    openrouter_api_key: Optional[str] = None
+    gemini_api_key: Optional[str] = None
+    openai_api_key: Optional[str] = None
+    anthropic_api_key: Optional[str] = None
+    gnews_api_key: Optional[str] = None
+
+
+KeyProviderName = Literal["openrouter", "gemini", "openai", "anthropic", "gnews"]

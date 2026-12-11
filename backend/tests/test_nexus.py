@@ -794,3 +794,71 @@ def test_free_news_devto_arxiv_connectors_and_query_derivation(
     assert client.get("/api/health").json()["gnews_configured"] is False
     monkeypatch.setenv("GNEWS_API_KEY", "test-gnews-key")
     assert client.get("/api/health").json()["gnews_configured"] is True
+
+
+def test_per_user_encrypted_byok_keys(client: TestClient, temp_db: str) -> None:
+    from app.config import resolve_user_settings
+
+    # Unauthenticated /api/keys must 401
+    assert client.get("/api/keys").status_code == 401
+
+    h1 = _login_headers(client, "user1", "pagent123")
+    h2 = _login_headers(client, "user2", "pagent123")
+
+    raw_or_key = "sk-or-v1-user1-secret-998877"
+    raw_gem_key = "AIzaSyUser1SecretGeminiKey123"
+    raw_gnews_key = "gnews-user1-secret-abc"
+
+    # 1. User1 saves encrypted keys
+    put_resp = client.put(
+        "/api/keys",
+        headers=h1,
+        json={
+            "preferred_provider": "gemini",
+            "preferred_model": "gemini-2.5-flash",
+            "openrouter_api_key": raw_or_key,
+            "gemini_api_key": raw_gem_key,
+            "gnews_api_key": raw_gnews_key,
+        },
+    )
+    assert put_resp.status_code == 200
+    data = put_resp.json()
+    assert data["preferred_provider"] == "gemini"
+    assert data["preferred_model"] == "gemini-2.5-flash"
+    assert data["providers"]["openrouter"]["configured"] is True
+    assert raw_or_key not in put_resp.text
+    assert raw_gem_key not in put_resp.text
+    assert raw_gnews_key not in put_resp.text
+    assert data["providers"]["openrouter"]["hint"].startswith("sk-or")
+    assert data["providers"]["openrouter"]["hint"].endswith("98877")
+
+    # 2. Raw keys must NOT appear in SQLite DB
+    with db.get_conn(temp_db) as conn:
+        row = conn.execute("SELECT * FROM user_keys").fetchone()
+        assert row is not None
+        assert raw_or_key not in row["openrouter_api_key_enc"]
+        assert raw_gem_key not in row["gemini_api_key_enc"]
+        assert raw_gnews_key not in row["gnews_api_key_enc"]
+
+        u1 = db.get_user_by_username(conn, "user1")
+        u2 = db.get_user_by_username(conn, "user2")
+        assert u1 is not None and u2 is not None
+        u1_cfg = resolve_user_settings(conn, u1["id"])
+        u2_cfg = resolve_user_settings(conn, u2["id"])
+        assert u1_cfg.active_provider == "gemini"
+        assert u1_cfg.active_model == "gemini-2.5-flash"
+        assert u1_cfg.openrouter_api_key == raw_or_key
+        assert u1_cfg.gnews_api_key == raw_gnews_key
+        assert u2_cfg.gemini_api_key is None
+        assert u2_cfg.openrouter_api_key is None
+
+    # 3. User2 GET /api/keys is completely isolated
+    u2_keys = client.get("/api/keys", headers=h2).json()
+    assert u2_keys["providers"]["openrouter"]["configured"] is False
+    assert u2_keys["providers"]["gemini"]["configured"] is False
+
+    # 4. User1 deletes gemini key
+    del_resp = client.delete("/api/keys/gemini", headers=h1)
+    assert del_resp.status_code == 200
+    assert del_resp.json()["providers"]["gemini"]["configured"] is False
+    assert del_resp.json()["providers"]["openrouter"]["configured"] is True

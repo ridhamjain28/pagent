@@ -226,3 +226,40 @@ export interface FeedbackMemorySummary {
   dismissed_count: number
   recent_lessons: (FeedbackLesson | string)[]
 }
+
+export type KeyProvider = 'openrouter' | 'gemini' | 'openai' | 'anthropic' | 'gnews'
+
+export interface KeySlotStatus {
+  configured: boolean
+  hint?: string | null
+}
+
+export interface UserKeysStatus {
+  preferred_provider?: string
+  preferred_model?: string | null
+  openrouter?: KeySlotStatus
+  gemini?: KeySlotStatus
+  openai?: KeySlotStatus
+  anthropic?: KeySlotStatus
+  gnews?: KeySlotStatus
+  openrouter_configured?: boolean
+  openrouter_hint?: string | null
+  gemini_configured?: boolean
+  gemini_hint?: string | null
+  openai_configured?: boolean
+  openai_hint?: string | null
+  anthropic_configured?: boolean
+  anthropic_hint?: string | null
+  gnews_configured?: boolean
+  gnews_hint?: string | null
+}
+
+export interface UserKeysUpdate {
+  preferred_provider?: string
+  preferred_model?: string | null
+  openrouter_api_key?: string
+  gemini_api_key?: string
+  openai_api_key?: string
+  anthropic_api_key?: string
+  gnews_api_key?: string
+}

@@ -9,7 +9,7 @@ from typing import Any
 import httpx
 
 from app import connectors, db, intelligence, memory
-from app.config import Settings, get_settings
+from app.config import Settings, get_settings, resolve_user_settings
 
 
 def parse_profile_from_text(raw_text: str, settings: Settings | None = None) -> dict[str, Any]:
@@ -166,8 +166,8 @@ async def run_swarm(
     settings: Settings | None = None,
 ) -> dict[str, Any]:
     """Execute the full 7-agent pagent swarm pipeline for a user and persist run + steps."""
-    cfg = settings or get_settings()
     with db.get_conn() as conn:
+        cfg = settings or resolve_user_settings(conn, user_id)
         run_id = db.create_swarm_run(conn, user_id)
         profile = db.get_profile(conn, user_id)
 

@@ -10,7 +10,7 @@ from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import auth, connectors, db, intelligence, memory, swarm_engine
-from app.config import get_settings
+from app.config import get_settings, resolve_user_settings
 from app.models import (
     AuthLoginRequest,
     AuthRegisterRequest,
@@ -29,6 +29,7 @@ from app.models import (
     HealthResponse,
     InteractionCreate,
     InteractionResponse,
+    KeyProviderName,
     ManualIngestRequest,
     PersonCreate,
     PersonResponse,
@@ -39,6 +40,8 @@ from app.models import (
     SwarmRunRequest,
     SwarmRunResponse,
     SyncResponse,
+    UserKeysStatusResponse,
+    UserKeysUpdateRequest,
     UserResponse,
 )
 
@@ -156,23 +159,49 @@ def create_app() -> FastAPI:
                 conn, current_user["id"], payload.model_dump(exclude_unset=True)
             )
 
+    @app.get("/api/keys", response_model=UserKeysStatusResponse)
+    def get_keys(
+        current_user: dict[str, Any] = Depends(auth.get_current_user),
+    ) -> dict[str, Any]:
+        with db.get_conn() as conn:
+            return db.get_user_keys_status(conn, current_user["id"])
+
+    @app.put("/api/keys", response_model=UserKeysStatusResponse)
+    def put_keys(
+        payload: UserKeysUpdateRequest,
+        current_user: dict[str, Any] = Depends(auth.get_current_user),
+    ) -> dict[str, Any]:
+        with db.get_conn() as conn:
+            return db.upsert_user_keys(
+                conn, current_user["id"], payload.model_dump(exclude_unset=True)
+            )
+
+    @app.delete("/api/keys/{provider}", response_model=UserKeysStatusResponse)
+    def remove_key(
+        provider: KeyProviderName,
+        current_user: dict[str, Any] = Depends(auth.get_current_user),
+    ) -> dict[str, Any]:
+        with db.get_conn() as conn:
+            return db.delete_user_key(conn, current_user["id"], provider)
+
     @app.post("/api/profile/parse")
     def parse_profile(
         payload: ProfileParseRequest,
-        _current_user: dict[str, Any] = Depends(auth.get_current_user),
+        current_user: dict[str, Any] = Depends(auth.get_current_user),
     ) -> dict[str, Any]:
-        cfg = get_settings()
+        with db.get_conn() as conn:
+            cfg = resolve_user_settings(conn, current_user["id"])
         parsed = swarm_engine.parse_profile_from_text(payload.raw_text, cfg)
         return {"parsed_profile": parsed}
 
     def _ingest_and_analyze_items(
         user_id: int, items: list[dict[str, Any]]
     ) -> tuple[int, int, int]:
-        cfg = get_settings()
         synced_convs = 0
         new_people = 0
         new_drafts = 0
         with db.get_conn() as conn:
+            cfg = resolve_user_settings(conn, user_id)
             profile = db.get_profile(conn, user_id)
             for item in items:
                 analysis = intelligence.analyze_conversation(item, profile, cfg)
@@ -226,9 +255,9 @@ def create_app() -> FastAPI:
     async def sync_sources(
         current_user: dict[str, Any] = Depends(auth.get_current_user),
     ) -> SyncResponse:
-        cfg = get_settings()
         user_id = current_user["id"]
         with db.get_conn() as conn:
+            cfg = resolve_user_settings(conn, user_id)
             profile = db.get_profile(conn, user_id)
 
         fetched: list[dict[str, Any]] = []
@@ -329,7 +358,6 @@ def create_app() -> FastAPI:
         payload: ManualIngestRequest,
         current_user: dict[str, Any] = Depends(auth.get_current_user),
     ) -> dict[str, Any]:
-        cfg = get_settings()
         user_id = current_user["id"]
         normalized = connectors.normalize_manual_post(
             platform=payload.platform,
@@ -340,6 +368,7 @@ def create_app() -> FastAPI:
             title=payload.title,
         )
         with db.get_conn() as conn:
+            cfg = resolve_user_settings(conn, user_id)
             profile = db.get_profile(conn, user_id)
             analysis = intelligence.analyze_conversation(normalized, profile, cfg)
             conv, _ = db.upsert_conversation(conn, user_id, {**normalized, **analysis})
@@ -407,9 +436,9 @@ def create_app() -> FastAPI:
         payload: DraftToneRequest | None = None,
         current_user: dict[str, Any] = Depends(auth.get_current_user),
     ) -> dict[str, Any]:
-        cfg = get_settings()
         user_id = current_user["id"]
         with db.get_conn() as conn:
+            cfg = resolve_user_settings(conn, user_id)
             conv = db.get_conversation(conn, user_id, conversation_id)
             if not conv:
                 raise HTTPException(status_code=404, detail="Conversation not found")
@@ -459,10 +488,10 @@ def create_app() -> FastAPI:
         payload: ConversationToPostRequest | None = None,
         current_user: dict[str, Any] = Depends(auth.get_current_user),
     ) -> dict[str, Any]:
-        cfg = get_settings()
         user_id = current_user["id"]
         target_platform = payload.platform if payload else "linkedin"
         with db.get_conn() as conn:
+            cfg = resolve_user_settings(conn, user_id)
             conv = db.get_conversation(conn, user_id, conversation_id)
             if not conv:
                 raise HTTPException(status_code=404, detail="Conversation not found")
@@ -478,9 +507,9 @@ def create_app() -> FastAPI:
         conversation_id: int,
         current_user: dict[str, Any] = Depends(auth.get_current_user),
     ) -> dict[str, Any]:
-        cfg = get_settings()
         user_id = current_user["id"]
         with db.get_conn() as conn:
+            cfg = resolve_user_settings(conn, user_id)
             conv = db.get_conversation(conn, user_id, conversation_id)
             if not conv:
                 raise HTTPException(status_code=404, detail="Conversation not found")
@@ -567,9 +596,9 @@ def create_app() -> FastAPI:
         payload: FollowupRequest | None = None,
         current_user: dict[str, Any] = Depends(auth.get_current_user),
     ) -> dict[str, Any]:
-        cfg = get_settings()
         user_id = current_user["id"]
         with db.get_conn() as conn:
+            cfg = resolve_user_settings(conn, user_id)
             person = db.get_person(conn, user_id, person_id)
             if not person:
                 raise HTTPException(status_code=404, detail="Person not found")
@@ -597,9 +626,9 @@ def create_app() -> FastAPI:
         person_id: int,
         current_user: dict[str, Any] = Depends(auth.get_current_user),
     ) -> dict[str, Any]:
-        cfg = get_settings()
         user_id = current_user["id"]
         with db.get_conn() as conn:
+            cfg = resolve_user_settings(conn, user_id)
             person = db.get_person(conn, user_id, person_id)
             if not person:
                 raise HTTPException(status_code=404, detail="Person not found")
@@ -622,10 +651,10 @@ def create_app() -> FastAPI:
         payload: BrandingGenerateRequest | None = None,
         current_user: dict[str, Any] = Depends(auth.get_current_user),
     ) -> list[dict[str, Any]]:
-        cfg = get_settings()
         user_id = current_user["id"]
         req = payload or BrandingGenerateRequest()
         with db.get_conn() as conn:
+            cfg = resolve_user_settings(conn, user_id)
             profile = db.get_profile(conn, user_id)
             conversations = db.list_conversations(conn, user_id, limit=30)
             lessons = memory.retrieve_relevant_lessons(conn, user_id, profile.get("interests"))
@@ -663,7 +692,7 @@ def create_app() -> FastAPI:
             user_id=current_user["id"],
             sync_sources=req.sync_sources,
             max_items=req.max_items,
-            settings=get_settings(),
+            settings=None,
         )
         return {"run": run}
 
