@@ -176,25 +176,47 @@ async def run_swarm(
         fetched: list[dict[str, Any]] = []
         sync_errors: list[str] = []
         if sync_sources:
+            queries = connectors.derive_search_queries(profile, max_queries=3)
+            gh_queries = profile.get("github_queries") or queries[:2]
+            devto_tags = connectors.derive_devto_tags(profile, max_tags=2)
             async with httpx.AsyncClient(timeout=cfg.request_timeout) as client:
                 for sub in profile.get("subreddits", [])[:3]:
                     try:
                         fetched.extend(await connectors.fetch_reddit_subreddit(client, sub, limit=4))
                     except Exception as exc:
                         sync_errors.append(f"reddit/{sub}: {exc}")
-                for q in profile.get("hn_queries", [])[:3]:
+                for q in queries:
                     try:
-                        fetched.extend(await connectors.fetch_hn_query(client, q, limit=4))
+                        fetched.extend(await connectors.fetch_hn_query(client, q, limit=3))
                     except Exception as exc:
                         sync_errors.append(f"hn/{q}: {exc}")
-                for gh_q in profile.get("github_queries", [])[:2]:
                     try:
-                        fetched.extend(await connectors.fetch_github_repos(client, gh_q, limit=4, token=cfg.github_token))
+                        fetched.extend(await connectors.fetch_google_news(client, q, limit=3))
+                    except Exception as exc:
+                        sync_errors.append(f"news/{q}: {exc}")
+                    if cfg.gnews_api_key:
+                        try:
+                            fetched.extend(await connectors.fetch_gnews(client, q, cfg.gnews_api_key, limit=3))
+                        except Exception as exc:
+                            sync_errors.append(f"gnews/{q}: {exc}")
+                for tag in devto_tags:
+                    try:
+                        fetched.extend(await connectors.fetch_devto_articles(client, tag, limit=3))
+                    except Exception as exc:
+                        sync_errors.append(f"devto/{tag}: {exc}")
+                if queries:
+                    try:
+                        fetched.extend(await connectors.fetch_arxiv_papers(client, queries[0], limit=3))
+                    except Exception as exc:
+                        sync_errors.append(f"arxiv/{queries[0]}: {exc}")
+                for gh_q in gh_queries[:2]:
+                    try:
+                        fetched.extend(await connectors.fetch_github_repos(client, gh_q, limit=3, token=cfg.github_token))
                     except Exception as exc:
                         sync_errors.append(f"github/{gh_q}: {exc}")
                 for feed_url in profile.get("rss_feeds", [])[:2]:
                     try:
-                        fetched.extend(await connectors.fetch_rss_feed(client, feed_url, limit=4))
+                        fetched.extend(await connectors.fetch_rss_feed(client, feed_url, limit=3))
                     except Exception as exc:
                         sync_errors.append(f"rss/{feed_url}: {exc}")
             fetched = fetched[:max_items]

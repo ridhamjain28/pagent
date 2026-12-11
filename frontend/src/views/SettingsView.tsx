@@ -303,6 +303,103 @@ export function SettingsView({ health, onToast, refreshToken }: SettingsViewProp
           {saving ? 'Saving...' : 'Save Settings & Sources'}
         </button>
       </div>
+
+      {/* Free News & AI API Key Setup Guide */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div>
+          <h3 style={{ margin: 0, fontSize: 15 }}>Free News &amp; AI API Key Setup Guide</h3>
+          <p style={{ margin: '3px 0 0', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+            pagent works out of the box with free live news &amp; research sources. Add optional
+            free-tier keys in your environment (<code>.env</code> or Vercel Environment Variables)
+            for even richer coverage.
+          </p>
+        </div>
+
+        <div
+          style={{
+            display: 'grid',
+            gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+            gap: 12,
+          }}
+        >
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 8,
+              background: 'var(--bg-surface-elevated)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+              <strong style={{ fontSize: 13 }}>Built-in Free Sources</strong>
+              <span className="badge badge-success">No Key Needed</span>
+            </div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.5 }}>
+              Google News RSS, Hacker News, Dev.to, arXiv, and GitHub — automatically personalized
+              from your profile description, skills, and interests.
+            </div>
+          </div>
+
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 8,
+              background: 'var(--bg-surface-elevated)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+              <strong style={{ fontSize: 13 }}>OpenRouter (Free AI)</strong>
+              <span className="badge">OPENROUTER_API_KEY</span>
+            </div>
+            <ol style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              <li>Visit <code>openrouter.ai/keys</code> and create a free account.</li>
+              <li>Click &quot;Create Key&quot; and copy the token.</li>
+              <li>Set <code>OPENROUTER_API_KEY</code> in <code>.env</code> or Vercel.</li>
+            </ol>
+          </div>
+
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 8,
+              background: 'var(--bg-surface-elevated)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+              <strong style={{ fontSize: 13 }}>Google Gemini (Free Tier)</strong>
+              <span className="badge">GEMINI_API_KEY</span>
+            </div>
+            <ol style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              <li>Open <code>aistudio.google.com/apikey</code>.</li>
+              <li>Click &quot;Create API key&quot; for a free-tier project.</li>
+              <li>Set <code>GEMINI_API_KEY</code> in <code>.env</code> or Vercel.</li>
+            </ol>
+          </div>
+
+          <div
+            style={{
+              padding: 12,
+              borderRadius: 8,
+              background: 'var(--bg-surface-elevated)',
+              border: '1px solid var(--border-subtle)',
+            }}
+          >
+            <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 6 }}>
+              <strong style={{ fontSize: 13 }}>GNews.io (Optional News)</strong>
+              <span className={`badge ${health?.gnews_configured ? 'badge-success' : ''}`}>
+                {health?.gnews_configured ? 'Configured' : 'GNEWS_API_KEY'}
+              </span>
+            </div>
+            <ol style={{ margin: 0, paddingLeft: 16, fontSize: 12, color: 'var(--text-secondary)', lineHeight: 1.55 }}>
+              <li>Sign up at <code>gnews.io</code> (free tier: 100 req/day).</li>
+              <li>Copy your API token from the dashboard.</li>
+              <li>Set <code>GNEWS_API_KEY</code> in <code>.env</code> or Vercel.</li>
+            </ol>
+          </div>
+        </div>
+      </div>
     </form>
   )
 }

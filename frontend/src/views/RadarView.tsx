@@ -23,12 +23,15 @@ interface RadarViewProps {
 
 const PLATFORMS: { id: Platform; label: string }[] = [
   { id: 'all', label: 'All' },
-  { id: 'linkedin', label: 'LinkedIn' },
-  { id: 'x', label: 'X' },
-  { id: 'reddit', label: 'Reddit' },
+  { id: 'news', label: 'News' },
+  { id: 'devto', label: 'Dev.to' },
+  { id: 'arxiv', label: 'arXiv' },
   { id: 'hn', label: 'HN' },
   { id: 'github', label: 'GitHub' },
+  { id: 'reddit', label: 'Reddit' },
   { id: 'rss', label: 'RSS' },
+  { id: 'linkedin', label: 'LinkedIn' },
+  { id: 'x', label: 'X' },
 ]
 
 export function RadarView({ onNavigate, onToast, refreshToken }: RadarViewProps) {

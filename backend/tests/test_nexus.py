@@ -362,6 +362,9 @@ def test_api_end_to_end_flow(client: TestClient) -> None:
     with (
         patch("app.connectors.fetch_reddit_subreddit", new=AsyncMock(return_value=mock_reddit)),
         patch("app.connectors.fetch_hn_query", new=AsyncMock(return_value=[])),
+        patch("app.connectors.fetch_google_news", new=AsyncMock(return_value=[])),
+        patch("app.connectors.fetch_devto_articles", new=AsyncMock(return_value=[])),
+        patch("app.connectors.fetch_arxiv_papers", new=AsyncMock(return_value=[])),
         patch("app.connectors.fetch_github_repos", new=AsyncMock(return_value=[])),
         patch("app.connectors.fetch_rss_feed", new=AsyncMock(return_value=[])),
     ):
@@ -715,3 +718,79 @@ def test_v3_array_coercion_storage_backend_tone_and_to_post(client: TestClient) 
     for idea in gen.json():
         assert isinstance(idea["grounded_in"], list)
         assert isinstance(idea["topics"], list)
+
+
+def test_free_news_devto_arxiv_connectors_and_query_derivation(
+    client: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # 1. Google News RSS parsing
+    gnews_rss = """<?xml version="1.0" encoding="UTF-8"?>
+    <rss version="2.0">
+      <channel>
+        <title>AI agents - Google News</title>
+        <item>
+          <guid>gn-1</guid>
+          <title>Local AI Agents Gain Traction - TechNews</title>
+          <link>https://news.google.com/articles/123</link>
+          <description>&lt;a href="https://example.com"&gt;Local AI Agents&lt;/a&gt; are growing.</description>
+          <source url="https://technews.example">TechNews</source>
+        </item>
+      </channel>
+    </rss>"""
+    news_items = connectors.parse_google_news_feed(gnews_rss, "AI agents")
+    assert len(news_items) == 1
+    assert news_items[0]["platform"] == "news"
+    assert news_items[0]["author_name"] == "TechNews"
+
+    # 2. Dev.to JSON parsing
+    devto_payload = [
+        {
+            "id": 777,
+            "title": "Building FastAPI + SQLite Agents",
+            "description": "A clean local-first pattern.",
+            "url": "https://dev.to/alice/fastapi-sqlite-agents",
+            "tag_list": ["python", "ai", "fastapi"],
+            "public_reactions_count": 42,
+            "published_at": "2026-12-01T00:00:00Z",
+            "user": {"name": "Alice Dev", "username": "alicedev"},
+        }
+    ]
+    dev_items = connectors.parse_devto_payload(devto_payload, "python")
+    assert len(dev_items) == 1
+    assert dev_items[0]["platform"] == "devto"
+    assert dev_items[0]["author_handle"] == "@alicedev"
+    assert dev_items[0]["score"] == 42
+
+    # 3. arXiv Atom parsing
+    arxiv_xml = """<?xml version="1.0" encoding="UTF-8"?>
+    <feed xmlns="http://www.w3.org/2005/Atom">
+      <entry>
+        <id>http://arxiv.org/abs/2601.00001v1</id>
+        <title>Evaluating Multi-Agent Tool Use</title>
+        <summary>We propose deterministic benchmarks for tool-using LLM agents.</summary>
+        <author><name>Dr. Jane Doe</name></author>
+        <link href="http://arxiv.org/abs/2601.00001v1" rel="alternate" type="text/html"/>
+      </entry>
+    </feed>"""
+    arxiv_items = connectors.parse_arxiv_feed(arxiv_xml, "AI agents")
+    assert len(arxiv_items) == 1
+    assert arxiv_items[0]["platform"] == "arxiv"
+    assert arxiv_items[0]["author_name"] == "Dr. Jane Doe"
+
+    # 4. Query & tag derivation from bio-only profile
+    bio_profile = {
+        "role": "ML Systems Engineer",
+        "skills": ["Python", "PyTorch"],
+        "interests": ["AI agents", "evals"],
+        "hn_queries": [],
+    }
+    queries = connectors.derive_search_queries(bio_profile)
+    assert "AI agents" in queries
+    assert "Python" in queries
+    tags = connectors.derive_devto_tags(bio_profile)
+    assert "python" in tags
+
+    # 5. gnews_configured in /api/health
+    assert client.get("/api/health").json()["gnews_configured"] is False
+    monkeypatch.setenv("GNEWS_API_KEY", "test-gnews-key")
+    assert client.get("/api/health").json()["gnews_configured"] is True

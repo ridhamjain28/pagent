@@ -31,7 +31,7 @@ def ensure_str_list(val: Any) -> list[str]:
     return [str(val).strip()] if str(val).strip() else []
 
 
-PlatformType = Literal["reddit", "hn", "rss", "github", "linkedin", "x", "other"]
+PlatformType = Literal["reddit", "hn", "rss", "github", "news", "devto", "arxiv", "linkedin", "x", "other"]
 ConversationStatus = Literal["new", "reviewed", "replied", "dismissed"]
 DraftStatus = Literal["pending", "approved", "published", "dismissed"]
 PersonStage = Literal["discovered", "engaged", "connected", "collaborating"]
@@ -42,6 +42,7 @@ class HealthResponse(BaseModel):
     status: str
     app_name: str = "pagent"
     storage_backend: Literal["supabase-postgres", "sqlite"] = "sqlite"
+    gnews_configured: bool = False
     llm_configured: bool
     llm_provider: Optional[str] = None
     llm_model: Optional[str] = None

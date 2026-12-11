@@ -74,6 +74,11 @@ class Settings:
     request_timeout: float
     auth_secret: str
     github_token: str | None = None
+    gnews_api_key: str | None = None
+
+    @property
+    def gnews_configured(self) -> bool:
+        return bool(self.gnews_api_key)
 
     @property
     def active_provider(self) -> str | None:
@@ -191,4 +196,5 @@ def get_settings() -> Settings:
         request_timeout=float(os.getenv("NEXUS_HTTP_TIMEOUT", "30.0")),
         auth_secret=os.getenv("PAGENT_AUTH_SECRET") or "",
         github_token=os.getenv("GITHUB_TOKEN") or None,
+        gnews_api_key=os.getenv("GNEWS_API_KEY") or None,
     )

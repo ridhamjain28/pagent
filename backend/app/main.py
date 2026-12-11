@@ -74,6 +74,7 @@ def create_app() -> FastAPI:
             status="ok",
             app_name="pagent",
             storage_backend=cfg.storage_backend,
+            gnews_configured=cfg.gnews_configured,
             llm_configured=cfg.llm_configured,
             llm_provider=cfg.active_provider,
             llm_model=cfg.active_model,
@@ -217,8 +218,20 @@ def create_app() -> FastAPI:
             profile = db.get_profile(conn, user_id)
 
         fetched: list[dict[str, Any]] = []
-        sources_count: dict[str, int] = {"reddit": 0, "hn": 0, "github": 0, "rss": 0}
+        sources_count: dict[str, int] = {
+            "reddit": 0,
+            "hn": 0,
+            "github": 0,
+            "rss": 0,
+            "news": 0,
+            "devto": 0,
+            "arxiv": 0,
+        }
         errors: list[str] = []
+
+        queries = connectors.derive_search_queries(profile, max_queries=3)
+        gh_queries = profile.get("github_queries") or queries[:2]
+        devto_tags = connectors.derive_devto_tags(profile, max_tags=2)
 
         async with httpx.AsyncClient(timeout=cfg.request_timeout) as client:
             for sub in profile.get("subreddits", []):
@@ -229,18 +242,51 @@ def create_app() -> FastAPI:
                 except Exception as exc:
                     errors.append(f"reddit/{sub}: {exc}")
 
-            for query in profile.get("hn_queries", []):
+            for query in queries:
                 try:
-                    posts = await connectors.fetch_hn_query(client, query, limit=6)
+                    posts = await connectors.fetch_hn_query(client, query, limit=5)
                     fetched.extend(posts)
                     sources_count["hn"] += len(posts)
                 except Exception as exc:
                     errors.append(f"hn/{query}: {exc}")
 
-            for gh_query in profile.get("github_queries", []):
+                try:
+                    news_posts = await connectors.fetch_google_news(client, query, limit=4)
+                    fetched.extend(news_posts)
+                    sources_count["news"] += len(news_posts)
+                except Exception as exc:
+                    errors.append(f"news/{query}: {exc}")
+
+                if cfg.gnews_api_key:
+                    try:
+                        gnews_posts = await connectors.fetch_gnews(
+                            client, query, cfg.gnews_api_key, limit=4
+                        )
+                        fetched.extend(gnews_posts)
+                        sources_count["news"] += len(gnews_posts)
+                    except Exception as exc:
+                        errors.append(f"gnews/{query}: {exc}")
+
+            for tag in devto_tags:
+                try:
+                    dev_posts = await connectors.fetch_devto_articles(client, tag, limit=4)
+                    fetched.extend(dev_posts)
+                    sources_count["devto"] += len(dev_posts)
+                except Exception as exc:
+                    errors.append(f"devto/{tag}: {exc}")
+
+            if queries:
+                try:
+                    arxiv_posts = await connectors.fetch_arxiv_papers(client, queries[0], limit=4)
+                    fetched.extend(arxiv_posts)
+                    sources_count["arxiv"] += len(arxiv_posts)
+                except Exception as exc:
+                    errors.append(f"arxiv/{queries[0]}: {exc}")
+
+            for gh_query in gh_queries:
                 try:
                     posts = await connectors.fetch_github_repos(
-                        client, gh_query, limit=6, token=cfg.github_token
+                        client, gh_query, limit=5, token=cfg.github_token
                     )
                     fetched.extend(posts)
                     sources_count["github"] += len(posts)
@@ -249,7 +295,7 @@ def create_app() -> FastAPI:
 
             for feed_url in profile.get("rss_feeds", []):
                 try:
-                    posts = await connectors.fetch_rss_feed(client, feed_url, limit=6)
+                    posts = await connectors.fetch_rss_feed(client, feed_url, limit=5)
                     fetched.extend(posts)
                     sources_count["rss"] += len(posts)
                 except Exception as exc:

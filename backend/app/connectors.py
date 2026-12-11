@@ -137,7 +137,7 @@ def normalize_manual_post(
 ) -> dict[str, Any]:
     """Normalize a manually captured LinkedIn/X/other post."""
     clean_platform = (platform or "other").strip().lower()
-    if clean_platform not in ("reddit", "hn", "rss", "github", "linkedin", "x", "other"):
+    if clean_platform not in ("reddit", "hn", "rss", "github", "news", "devto", "arxiv", "linkedin", "x", "other"):
         clean_platform = "other"
     clean_content = content.strip()
     derived_title = (title or "").strip()
@@ -245,3 +245,200 @@ async def fetch_github_repos(
     resp = await client.get(url, headers=headers)
     resp.raise_for_status()
     return parse_github_payload(resp.json(), q)
+
+
+def derive_search_queries(profile: dict[str, Any], max_queries: int = 4) -> list[str]:
+    """Derive personalized search queries from profile queries, interests, skills, and role."""
+    candidates: list[str] = []
+    for key in ("hn_queries", "interests", "skills"):
+        for val in profile.get(key) or []:
+            s = str(val).strip()
+            if s and s.lower() not in {c.lower() for c in candidates}:
+                candidates.append(s)
+    role = str(profile.get("role") or "").strip()
+    if role and len(candidates) < max_queries:
+        role_term = role.split("—")[0].split("&")[0].strip()
+        if role_term and role_term.lower() not in {c.lower() for c in candidates}:
+            candidates.append(role_term)
+    if not candidates:
+        candidates = ["AI agents", "developer tools"]
+    return candidates[:max_queries]
+
+
+def derive_devto_tags(profile: dict[str, Any], max_tags: int = 3) -> list[str]:
+    """Derive clean Dev.to tag slugs from profile skills and interests."""
+    tags: list[str] = []
+    for raw in [*(profile.get("skills") or []), *(profile.get("interests") or [])]:
+        slug = re.sub(r"[^a-z0-9]", "", str(raw).lower())
+        if 2 <= len(slug) <= 20 and slug not in tags:
+            tags.append(slug)
+    return tags[:max_tags] or ["ai", "python"]
+
+
+def parse_google_news_feed(raw_xml: str, query: str, limit: int = 6) -> list[dict[str, Any]]:
+    """Parse Google News RSS XML into normalized conversation dicts (platform='news')."""
+    parsed = feedparser.parse(raw_xml)
+    items: list[dict[str, Any]] = []
+    for entry in parsed.entries[:limit]:
+        entry_id = entry.get("id") or entry.get("link") or entry.get("title") or ""
+        title = clean_html(entry.get("title"))
+        summary = clean_html(entry.get("summary") or entry.get("description") or "")
+        source_obj = entry.get("source")
+        source_title = clean_html(source_obj.get("title") if isinstance(source_obj, dict) else getattr(source_obj, "title", "")) or None
+        link = entry.get("link")
+        content = summary or f"[Google News: {query}] {title}"
+        if not title and not content:
+            continue
+        items.append(
+            {
+                "external_id": f"news:{entry_id[:180]}" if entry_id else None,
+                "platform": "news",
+                "title": title or f"News: {query}",
+                "content": content[:2500],
+                "url": link,
+                "author_name": source_title or "Google News",
+                "author_handle": source_title,
+                "score": 0,
+                "published_at": entry.get("published") or entry.get("updated"),
+                "source_label": f"News:{query}",
+            }
+        )
+    return items
+
+
+async def fetch_google_news(
+    client: httpx.AsyncClient, query: str, limit: int = 6
+) -> list[dict[str, Any]]:
+    q = query.strip()
+    if not q:
+        return []
+    url = f"https://news.google.com/rss/search?q={quote_plus(q)}&hl=en-US&gl=US&ceid=US:en"
+    resp = await client.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+    resp.raise_for_status()
+    return parse_google_news_feed(resp.text, q, limit=limit)
+
+
+def parse_devto_payload(payload: list[dict[str, Any]], tag: str) -> list[dict[str, Any]]:
+    """Parse Dev.to /api/articles JSON list into normalized conversation dicts (platform='devto')."""
+    items: list[dict[str, Any]] = []
+    for art in payload:
+        art_id = str(art.get("id") or "")
+        title = clean_html(art.get("title"))
+        desc = clean_html(art.get("description") or "")
+        tags = [str(t) for t in (art.get("tag_list") or [])[:5]]
+        user = art.get("user") or {}
+        author = user.get("name") or user.get("username") or None
+        handle = user.get("username") or None
+        content = desc or (f"Tags: {', '.join(tags)} — {title}" if tags else title)
+        if not title and not content:
+            continue
+        items.append(
+            {
+                "external_id": f"devto:{art_id}" if art_id else None,
+                "platform": "devto",
+                "title": title,
+                "content": content[:2500],
+                "url": art.get("url"),
+                "author_name": author,
+                "author_handle": f"@{handle}" if handle else None,
+                "score": int(art.get("public_reactions_count") or art.get("positive_reactions_count") or 0),
+                "published_at": art.get("published_at"),
+                "source_label": f"dev.to/{tag}",
+            }
+        )
+    return items
+
+
+async def fetch_devto_articles(
+    client: httpx.AsyncClient, tag: str, limit: int = 6
+) -> list[dict[str, Any]]:
+    t = re.sub(r"[^a-z0-9]", "", tag.strip().lower())
+    if not t:
+        return []
+    url = f"https://dev.to/api/articles?tag={quote_plus(t)}&per_page={limit}"
+    resp = await client.get(url, headers={"User-Agent": USER_AGENT})
+    resp.raise_for_status()
+    data = resp.json()
+    if not isinstance(data, list):
+        return []
+    return parse_devto_payload(data, t)
+
+
+def parse_arxiv_feed(raw_xml: str, query: str, limit: int = 5) -> list[dict[str, Any]]:
+    """Parse arXiv Atom XML into normalized conversation dicts (platform='arxiv')."""
+    parsed = feedparser.parse(raw_xml)
+    items: list[dict[str, Any]] = []
+    for entry in parsed.entries[:limit]:
+        entry_id = entry.get("id") or entry.get("link") or entry.get("title") or ""
+        title = clean_html(entry.get("title"))
+        summary = clean_html(entry.get("summary") or "")
+        author = clean_html(entry.get("author")) or None
+        link = entry.get("link")
+        if not title and not summary:
+            continue
+        items.append(
+            {
+                "external_id": f"arxiv:{entry_id[:180]}" if entry_id else None,
+                "platform": "arxiv",
+                "title": title or f"arXiv: {query}",
+                "content": (summary or title)[:2500],
+                "url": link,
+                "author_name": author,
+                "author_handle": author,
+                "score": 0,
+                "published_at": entry.get("published") or entry.get("updated"),
+                "source_label": f"arXiv:{query}",
+            }
+        )
+    return items
+
+
+async def fetch_arxiv_papers(
+    client: httpx.AsyncClient, query: str, limit: int = 5
+) -> list[dict[str, Any]]:
+    q = query.strip()
+    if not q:
+        return []
+    url = f"https://export.arxiv.org/api/query?search_query=all:{quote_plus(q)}&max_results={limit}"
+    resp = await client.get(url, headers={"User-Agent": USER_AGENT}, follow_redirects=True)
+    resp.raise_for_status()
+    return parse_arxiv_feed(resp.text, q, limit=limit)
+
+
+def parse_gnews_payload(payload: dict[str, Any], query: str) -> list[dict[str, Any]]:
+    """Parse GNews.io JSON response into normalized conversation dicts (platform='news')."""
+    items: list[dict[str, Any]] = []
+    for art in payload.get("articles", []):
+        title = clean_html(art.get("title"))
+        desc = clean_html(art.get("description") or art.get("content") or "")
+        url = art.get("url")
+        source_name = (art.get("source") or {}).get("name") or "GNews"
+        if not title and not desc:
+            continue
+        items.append(
+            {
+                "external_id": f"gnews:{url[:180]}" if url else None,
+                "platform": "news",
+                "title": title,
+                "content": (desc or title)[:2500],
+                "url": url,
+                "author_name": source_name,
+                "author_handle": source_name,
+                "score": 0,
+                "published_at": art.get("publishedAt"),
+                "source_label": f"GNews:{query}",
+            }
+        )
+    return items
+
+
+async def fetch_gnews(
+    client: httpx.AsyncClient, query: str, api_key: str, limit: int = 5
+) -> list[dict[str, Any]]:
+    q = query.strip()
+    if not q or not api_key:
+        return []
+    url = f"https://gnews.io/api/v4/search?q={quote_plus(q)}&lang=en&max={limit}&apikey={quote_plus(api_key)}"
+    resp = await client.get(url, headers={"User-Agent": USER_AGENT})
+    resp.raise_for_status()
+    return parse_gnews_payload(resp.json(), q)

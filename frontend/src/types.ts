@@ -49,6 +49,7 @@ export interface HealthStatus {
   llm_provider?: string
   llm_model?: string
   storage_backend?: 'supabase-postgres' | 'sqlite' | string
+  gnews_configured?: boolean
   db_path?: string
 }
 
