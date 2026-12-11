@@ -140,7 +140,9 @@ class Settings:
 def get_settings() -> Settings:
     """Read current settings from environment."""
     is_vercel = bool(os.getenv("VERCEL"))
-    default_db = "/tmp/pagent.db" if is_vercel else str(BACKEND_DIR / "pagent.db")
+    is_encore_runtime = bool(os.getenv("ENCORE_LISTEN_ADDR") or os.getenv("ENCORE_RUNTIME_ADDR"))
+    is_readonly_dir = not os.access(BACKEND_DIR, os.W_OK)
+    default_db = "/tmp/pagent.db" if (is_vercel or is_encore_runtime or is_readonly_dir) else str(BACKEND_DIR / "pagent.db")
     db_path = os.getenv("PAGENT_DB_PATH") or os.getenv("NEXUS_DB_PATH") or os.getenv("DB_PATH") or default_db
     database_url = os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL") or None
     cors_env = os.getenv("CORS_ORIGINS", "")
@@ -167,6 +169,7 @@ def get_settings() -> Settings:
     has_other_cloud_key = bool(openai_key or gemini_key or anthropic_key)
     should_probe_ollama = (
         not is_vercel
+        and not is_encore_runtime
         and (llm_provider or "").strip().lower() in ("ollama", "openrouter", "")
         and (not has_other_cloud_key or bool(openrouter_key))
     )

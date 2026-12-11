@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import sqlite3
 from contextlib import contextmanager
@@ -117,25 +118,47 @@ class _PgConnWrapper:
         self._conn.close()
 
 
+def _resolve_postgres_dsn() -> str | None:
+    """Resolve PostgreSQL DSN from env or Encore-managed Postgres runtime."""
+    cfg = get_settings()
+    if cfg.database_url:
+        return cfg.database_url
+    if os.getenv("ENCORE_LISTEN_ADDR") and not os.getenv("ENCORE_TEST"):
+        try:
+            from app.encore_db import pagent_db
+
+            return pagent_db.admin().connection_string
+        except Exception:
+            return None
+    return None
+
+
 @contextmanager
 def get_conn(db_path: str | None = None) -> Iterator[Any]:
-    """Open a PostgreSQL (if DATABASE_URL set) or SQLite connection with row/dict access."""
+    """Open a PostgreSQL (if configured) or SQLite connection with row/dict access."""
     cfg = get_settings()
-    if cfg.database_url and db_path is None:
-        import psycopg
-        from psycopg.rows import dict_row
-
-        pg_conn = psycopg.connect(cfg.database_url, row_factory=dict_row)
-        wrapper = _PgConnWrapper(pg_conn)
+    pg_dsn = _resolve_postgres_dsn() if db_path is None else None
+    if pg_dsn:
         try:
-            yield wrapper
-            wrapper.commit()
+            import psycopg
+            from psycopg.rows import dict_row
+
+            pg_conn = psycopg.connect(pg_dsn, row_factory=dict_row)
         except Exception:
-            wrapper.rollback()
-            raise
-        finally:
-            wrapper.close()
-        return
+            if cfg.database_url:
+                raise
+            pg_conn = None
+        if pg_conn is not None:
+            wrapper = _PgConnWrapper(pg_conn)
+            try:
+                yield wrapper
+                wrapper.commit()
+            except Exception:
+                wrapper.rollback()
+                raise
+            finally:
+                wrapper.close()
+            return
 
     path = db_path or cfg.db_path
     Path(path).parent.mkdir(parents=True, exist_ok=True)

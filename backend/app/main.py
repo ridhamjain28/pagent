@@ -6,7 +6,7 @@ from contextlib import asynccontextmanager
 from typing import Any
 
 import httpx
-from fastapi import Depends, FastAPI, HTTPException, Query, status
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 
 from app import auth, connectors, db, intelligence, memory, swarm_engine
@@ -44,20 +44,32 @@ from app.models import (
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI):
+async def lifespan(app: FastAPI):
+    cfg = get_settings()
+    target = db._resolve_postgres_dsn() or cfg.db_path
     db.init_db()
+    app.state.db_initialized_for = target
     yield
 
 
 def create_app() -> FastAPI:
     settings = get_settings()
-    db.init_db(settings.db_path)
     app = FastAPI(
         title="pagent API",
         description="Private Agent — Personal Intelligence & Networking System",
         version="2.1.0",
         lifespan=lifespan,
     )
+    app.state.db_initialized_for = None
+
+    @app.middleware("http")
+    async def _ensure_db_ready(request: Request, call_next):
+        cfg = get_settings()
+        target = db._resolve_postgres_dsn() or cfg.db_path
+        if getattr(app.state, "db_initialized_for", None) != target:
+            db.init_db()
+            app.state.db_initialized_for = target
+        return await call_next(request)
 
     app.add_middleware(
         CORSMiddleware,
@@ -70,15 +82,17 @@ def create_app() -> FastAPI:
     @app.get("/api/health", response_model=HealthResponse)
     def health() -> HealthResponse:
         cfg = get_settings()
+        pg_dsn = db._resolve_postgres_dsn()
+        backend_kind = "supabase-postgres" if pg_dsn else cfg.storage_backend
         return HealthResponse(
             status="ok",
             app_name="pagent",
-            storage_backend=cfg.storage_backend,
+            storage_backend=backend_kind,
             gnews_configured=cfg.gnews_configured,
             llm_configured=cfg.llm_configured,
             llm_provider=cfg.active_provider,
             llm_model=cfg.active_model,
-            db_path="postgres" if cfg.database_url else cfg.db_path,
+            db_path="postgres" if pg_dsn else cfg.db_path,
         )
 
     @app.post("/api/auth/register", response_model=AuthResponse, status_code=201)
