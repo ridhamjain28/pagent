@@ -7,4 +7,5 @@ pytest>=8.3.0
 openai>=1.50.0
 google-genai>=1.0.0
 python-dotenv>=1.0.1
+encore-dev==2.0.6
 psycopg[binary]>=3.2.0

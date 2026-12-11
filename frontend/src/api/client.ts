@@ -16,7 +16,10 @@ import type {
   SyncResult,
 } from '../types'
 
-const BASE_URL = (import.meta.env.VITE_API_URL || '/api').replace(/\/+$/, '')
+const ENCORE_GW = import.meta.env.VITE_ENCORE_GATEWAY_URL_API
+const BASE_URL = (
+  ENCORE_GW ? `${String(ENCORE_GW).replace(/\/+$/, '')}/api` : import.meta.env.VITE_API_URL || '/api'
+).replace(/\/+$/, '')
 const TOKEN_KEY = 'pagent_auth_token'
 
 let onUnauthorizedHandler: (() => void) | null = null

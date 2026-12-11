@@ -1,0 +1,6 @@
+{
+  "$schema": "https://encore.dev/schemas/frontend.schema.json",
+  "name": "web",
+  "lang": "typescript",
+  "gateways": ["api"]
+}

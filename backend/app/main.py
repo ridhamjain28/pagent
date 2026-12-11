@@ -672,3 +672,15 @@ def create_app() -> FastAPI:
 
 
 app = create_app()
+
+
+if __name__ == "__main__":
+    import os
+    if os.getenv("ENCORE_LISTEN_ADDR"):
+        import encore
+
+        encore.run(app)
+    else:
+        import uvicorn
+
+        uvicorn.run(app, host="127.0.0.1", port=8001)

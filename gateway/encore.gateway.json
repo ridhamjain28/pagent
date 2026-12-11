@@ -1,0 +1,12 @@
+{
+  "$schema": "https://encore.dev/schemas/gateway.schema.json",
+  "name": "api",
+  "cors": {
+    "allow_origins_with_credentials": [
+      "http://localhost:5173",
+      "http://127.0.0.1:5173",
+      "http://web.localhost:4000",
+      "https://pagent-lovat.vercel.app"
+    ]
+  }
+}
