@@ -11,6 +11,7 @@ import type {
   ManualCapturePayload,
   Person,
   Profile,
+  ReplyTone,
   SwarmRun,
   SyncResult,
 } from '../types'
@@ -58,6 +59,7 @@ async function request<T>(path: string, options: RequestInit = {}, skipAuth = fa
       'Unable to reach the pagent API server. Check that the backend is running or your network connection is active.'
     )
   }
+
   if (res.status === 401 && !skipAuth) {
     setAuthToken(null)
     if (onUnauthorizedHandler) onUnauthorizedHandler()
@@ -173,10 +175,25 @@ export const api = {
     return res as Conversation
   },
 
-  generateConversationDraft: (conversationId: number) =>
+  generateConversationDraft: (conversationId: number, tone?: ReplyTone) =>
     request<Draft>(`/conversations/${conversationId}/draft`, {
       method: 'POST',
+      body: tone ? JSON.stringify({ tone }) : undefined,
     }),
+
+  turnConversationIntoPost: async (
+    conversationId: number,
+    platform: 'linkedin' | 'x' = 'linkedin'
+  ): Promise<BrandingIdea> => {
+    const res = await request<{ idea?: BrandingIdea } | BrandingIdea>(
+      `/conversations/${conversationId}/to-post`,
+      {
+        method: 'POST',
+        body: JSON.stringify({ platform }),
+      }
+    )
+    return 'idea' in res && res.idea ? res.idea : (res as BrandingIdea)
+  },
 
   getDrafts: async (status?: string): Promise<Draft[]> => {
     const qs = status ? `?status=${encodeURIComponent(status)}` : ''
@@ -246,5 +263,21 @@ export const api = {
       method: 'POST',
     })
     return unwrapList<BrandingIdea>(data, 'ideas')
+  },
+
+  updateBrandingIdea: async (
+    ideaId: number,
+    payload: {
+      title?: string
+      content?: string
+      status?: string
+      platform?: string
+    }
+  ): Promise<BrandingIdea> => {
+    const res = await request<{ idea?: BrandingIdea } | BrandingIdea>(`/branding/ideas/${ideaId}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    })
+    return 'idea' in res && res.idea ? res.idea : (res as BrandingIdea)
   },
 }

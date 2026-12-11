@@ -20,7 +20,9 @@ from app.models import (
     BrandingIdeaUpdate,
     BriefingResponse,
     ConversationResponse,
+    ConversationToPostRequest,
     DraftResponse,
+    DraftToneRequest,
     DraftUpdate,
     FeedbackMemorySummaryResponse,
     FollowupRequest,
@@ -71,10 +73,11 @@ def create_app() -> FastAPI:
         return HealthResponse(
             status="ok",
             app_name="pagent",
+            storage_backend=cfg.storage_backend,
             llm_configured=cfg.llm_configured,
             llm_provider=cfg.active_provider,
             llm_model=cfg.active_model,
-            db_path=cfg.db_path,
+            db_path="postgres" if cfg.database_url else cfg.db_path,
         )
 
     @app.post("/api/auth/register", response_model=AuthResponse, status_code=201)
@@ -341,6 +344,7 @@ def create_app() -> FastAPI:
     @app.post("/api/conversations/{conversation_id}/draft", response_model=DraftResponse)
     def draft_for_conversation(
         conversation_id: int,
+        payload: DraftToneRequest | None = None,
         current_user: dict[str, Any] = Depends(auth.get_current_user),
     ) -> dict[str, Any]:
         cfg = get_settings()
@@ -369,7 +373,13 @@ def create_app() -> FastAPI:
             lessons = memory.retrieve_relevant_lessons(
                 conn, user_id, conv.get("topics"), conv.get("platform")
             )
-            draft_out = intelligence.generate_reply_draft(conv, profile, cfg, lessons=lessons)
+            draft_out = intelligence.generate_reply_draft(
+                conv,
+                profile,
+                cfg,
+                lessons=lessons,
+                tone=payload.tone if payload else None,
+            )
             return db.create_draft(
                 conn,
                 user_id,
@@ -382,6 +392,26 @@ def create_app() -> FastAPI:
                     "tone": draft_out["tone"],
                 },
             )
+
+    @app.post("/api/conversations/{conversation_id}/to-post", response_model=BrandingIdeaResponse)
+    def conversation_to_post(
+        conversation_id: int,
+        payload: ConversationToPostRequest | None = None,
+        current_user: dict[str, Any] = Depends(auth.get_current_user),
+    ) -> dict[str, Any]:
+        cfg = get_settings()
+        user_id = current_user["id"]
+        target_platform = payload.platform if payload else "linkedin"
+        with db.get_conn() as conn:
+            conv = db.get_conversation(conn, user_id, conversation_id)
+            if not conv:
+                raise HTTPException(status_code=404, detail="Conversation not found")
+            profile = db.get_profile(conn, user_id)
+            lessons = memory.retrieve_relevant_lessons(conn, user_id, conv.get("topics"), target_platform)
+            idea_data = intelligence.conversation_to_studio_post(
+                conv, profile, platform=target_platform, settings=cfg, lessons=lessons
+            )
+            return db.create_branding_idea(conn, user_id, idea_data)
 
     @app.post("/api/conversations/{conversation_id}/research", response_model=ConversationResponse)
     def research_conversation(

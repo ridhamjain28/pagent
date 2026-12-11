@@ -1,12 +1,33 @@
 export type Platform = 'all' | 'reddit' | 'hn' | 'rss' | 'github' | 'linkedin' | 'x' | string
 
-export type NavView =
-  | 'briefing'
-  | 'swarm'
-  | 'conversations'
-  | 'people'
-  | 'branding'
-  | 'profile'
+export type NavView = 'today' | 'radar' | 'studio' | 'network' | 'settings'
+
+export type ReplyTone = 'technical' | 'conversational' | 'punchy' | 'question'
+
+export function asList(v: unknown): string[] {
+  if (Array.isArray(v)) {
+    return v.map((item) => String(item).trim()).filter(Boolean)
+  }
+  if (typeof v === 'string') {
+    const trimmed = v.trim()
+    if (!trimmed) return []
+    if (trimmed.startsWith('[')) {
+      try {
+        const parsed = JSON.parse(trimmed)
+        if (Array.isArray(parsed)) {
+          return parsed.map((item) => String(item).trim()).filter(Boolean)
+        }
+      } catch {
+        // fall through to delimiter split
+      }
+    }
+    return trimmed
+      .split(/[\n,]/)
+      .map((s) => s.trim())
+      .filter(Boolean)
+  }
+  return []
+}
 
 export interface AuthUser {
   id: number
@@ -23,9 +44,11 @@ export interface AuthResponse {
 
 export interface HealthStatus {
   status: string
+  app_name?: string
   llm_configured: boolean
   llm_provider?: string
   llm_model?: string
+  storage_backend?: 'supabase-postgres' | 'sqlite' | string
   db_path?: string
 }
 
@@ -71,7 +94,7 @@ export interface BriefingData {
     approved_drafts?: number
     total_people?: number
     branding_ideas?: number
-    [key: string]: number | undefined
+    [key: string]: unknown
   }
   top_opportunities?: OpportunityItem[]
 }
@@ -144,7 +167,7 @@ export interface BrandingIdea {
   hook?: string
   content: string
   grounded_in?: string[]
-  status?: 'pending' | 'approved' | 'dismissed' | string
+  status?: 'idea' | 'draft' | 'ready' | 'approved' | 'posted' | 'pending' | string
   created_at?: string
 }
 
@@ -158,7 +181,7 @@ export interface SyncResult {
 }
 
 export interface ManualCapturePayload {
-  platform: 'linkedin' | 'x' | string
+  platform: 'linkedin' | 'x' | 'reddit' | string
   url?: string
   author_name?: string
   author_handle?: string

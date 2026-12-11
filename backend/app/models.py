@@ -2,20 +2,46 @@
 
 from __future__ import annotations
 
+import json
 from typing import Any, Literal, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+
+def ensure_str_list(val: Any) -> list[str]:
+    """Coerce list, JSON array string, comma/newline string, or None into list[str]."""
+    if val is None:
+        return []
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if str(x).strip()]
+    if isinstance(val, tuple | set):
+        return [str(x).strip() for x in val if str(x).strip()]
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return []
+        if s.startswith("["):
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, list):
+                    return [str(x).strip() for x in parsed if str(x).strip()]
+            except json.JSONDecodeError:
+                pass
+        parts = [p.strip() for p in s.replace("\n", ",").split(",")]
+        return [p for p in parts if p]
+    return [str(val).strip()] if str(val).strip() else []
 
 
 PlatformType = Literal["reddit", "hn", "rss", "github", "linkedin", "x", "other"]
 ConversationStatus = Literal["new", "reviewed", "replied", "dismissed"]
 DraftStatus = Literal["pending", "approved", "published", "dismissed"]
 PersonStage = Literal["discovered", "engaged", "connected", "collaborating"]
-BrandingStatus = Literal["idea", "approved", "published", "archived"]
+BrandingStatus = Literal["idea", "draft", "approved", "posted", "published", "archived"]
 
 
 class HealthResponse(BaseModel):
     status: str
     app_name: str = "pagent"
+    storage_backend: Literal["supabase-postgres", "sqlite"] = "sqlite"
     llm_configured: bool
     llm_provider: Optional[str] = None
     llm_model: Optional[str] = None
@@ -203,9 +229,14 @@ class BrandingIdeaResponse(BaseModel):
     hook: str
     content: str
     topics: list[str] = Field(default_factory=list)
-    grounded_in: str = ""
+    grounded_in: list[str] = Field(default_factory=list)
     status: str = "idea"
     created_at: str
+
+    @field_validator("topics", "grounded_in", mode="before")
+    @classmethod
+    def _coerce_list(cls, v: Any) -> list[str]:
+        return ensure_str_list(v)
 
 
 class BrandingGenerateRequest(BaseModel):
@@ -214,8 +245,18 @@ class BrandingGenerateRequest(BaseModel):
 
 
 class BrandingIdeaUpdate(BaseModel):
+    title: Optional[str] = None
     status: Optional[BrandingStatus] = None
     content: Optional[str] = None
+    platform: Optional[Literal["linkedin", "x", "discussion"]] = None
+
+
+class DraftToneRequest(BaseModel):
+    tone: Optional[Literal["technical", "conversational", "punchy", "question"]] = None
+
+
+class ConversationToPostRequest(BaseModel):
+    platform: Literal["linkedin", "x"] = "linkedin"
 
 
 class SyncResponse(BaseModel):

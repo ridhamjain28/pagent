@@ -58,6 +58,7 @@ class Settings:
     """Application settings derived from environment variables."""
 
     db_path: str
+    database_url: str | None
     openrouter_api_key: str | None
     openrouter_base_url: str
     openrouter_model: str
@@ -123,6 +124,10 @@ class Settings:
         return None
 
     @property
+    def storage_backend(self) -> str:
+        return "supabase-postgres" if self.database_url else "sqlite"
+
+    @property
     def llm_configured(self) -> bool:
         return self.active_provider is not None
 
@@ -132,6 +137,7 @@ def get_settings() -> Settings:
     is_vercel = bool(os.getenv("VERCEL"))
     default_db = "/tmp/pagent.db" if is_vercel else str(BACKEND_DIR / "pagent.db")
     db_path = os.getenv("PAGENT_DB_PATH") or os.getenv("NEXUS_DB_PATH") or os.getenv("DB_PATH") or default_db
+    database_url = os.getenv("DATABASE_URL") or os.getenv("SUPABASE_DB_URL") or None
     cors_env = os.getenv("CORS_ORIGINS", "")
     origins = [o.strip() for o in cors_env.split(",") if o.strip()] if cors_env else [
         "http://localhost:5173",
@@ -169,6 +175,7 @@ def get_settings() -> Settings:
 
     return Settings(
         db_path=db_path,
+        database_url=database_url,
         openrouter_api_key=openrouter_key,
         openrouter_base_url=openrouter_base_url,
         openrouter_model=openrouter_model,

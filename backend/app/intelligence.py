@@ -7,6 +7,7 @@ import re
 from collections import Counter
 from typing import Any
 
+from app import db
 from app.config import Settings, get_settings
 
 WORD_RE = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9\-\+#\.]{1,}")
@@ -249,10 +250,12 @@ def generate_reply_draft(
     profile: dict[str, Any],
     settings: Settings | None = None,
     lessons: list[str] | None = None,
+    tone: str | None = None,
 ) -> dict[str, Any]:
     """Stage 3a: Communication & Branding — authentic, non-bot reply draft."""
     cfg = settings or get_settings()
     voice = profile.get("voice_style") or "thoughtful, concise, technical"
+    effective_tone = (tone or "").strip().lower() or voice.split(",")[0].strip() or "thoughtful"
     if cfg.llm_configured:
         lessons_block = (
             f"\nLearned user style feedback:\n- " + "\n- ".join(lessons)
@@ -264,9 +267,10 @@ def generate_reply_draft(
             if conv.get("context_brief")
             else ""
         )
+        tone_instruction = f"\nRequested reply tone: {effective_tone}." if tone else ""
         prompt = (
             f"Write an authentic, non-bot reply as {profile.get('name')} ({profile.get('role')}).\n"
-            f"Voice style: {voice}. Projects: {profile.get('projects')}.{lessons_block}{context_block}\n"
+            f"Voice style: {voice}. Projects: {profile.get('projects')}.{tone_instruction}{lessons_block}{context_block}\n"
             f"Post ({conv.get('platform')}) by {conv.get('author_name') or 'author'}: "
             f"title={conv.get('title')!r}, content={conv.get('content', '')[:1200]!r}.\n"
             'Return JSON: {"content": "reply text (2-4 sentences, no hashtags/fluff)", "tone": "short tone label"}'
@@ -275,7 +279,7 @@ def generate_reply_draft(
         if llm_res and llm_res.get("content"):
             return {
                 "content": str(llm_res["content"]).strip(),
-                "tone": str(llm_res.get("tone") or voice.split(",")[0]).strip(),
+                "tone": str(tone or llm_res.get("tone") or effective_tone).strip(),
             }
 
     # Heuristic template fallback grounded in post title/topics and user's projects
@@ -287,7 +291,22 @@ def generate_reply_draft(
     greeting = f"Really interesting point on {topic_str}" if not author else f"@{author.lstrip('@')} — solid take on {topic_str}"
     platform = conv.get("platform", "other")
 
-    if platform == "x":
+    if effective_tone == "punchy":
+        content = (
+            f"{greeting}. One lesson from {project_ref}: fast local feedback loops beat extra orchestration every time. "
+            f"What's been your biggest bottleneck?"
+        )
+    elif effective_tone == "question":
+        content = (
+            f"{greeting}. Curious how you're handling edge cases around {topic_str} — "
+            f"in {project_ref} we found deterministic checks caught issues way earlier. What's working best for you?"
+        )
+    elif effective_tone == "conversational":
+        content = (
+            f"{greeting}! Loved how you framed {topic_str}. We've been experimenting with a similar approach in {project_ref} "
+            f"and it's been night-and-day for iteration speed. Would love to compare notes."
+        )
+    elif platform == "x":
         content = (
             f"{greeting}. We ran into the exact same trade-off while building {project_ref} — "
             f"keeping the feedback loop fast and local-first made a bigger difference than adding more complexity. "
@@ -307,7 +326,7 @@ def generate_reply_draft(
 
     return {
         "content": content,
-        "tone": voice.split(",")[0].strip() or "thoughtful",
+        "tone": effective_tone,
     }
 
 
@@ -383,11 +402,25 @@ def generate_branding_ideas(
             f"Target platform(s): {platform}. Projects: {profile.get('projects')}. "
             f"Trending topics from feed: {trending}. Voice: {profile.get('voice_style')}.{lessons_block}\n"
             'Return JSON: {"ideas": [{"platform": "linkedin|x|discussion", "title": "...", "hook": "...", '
-            '"content": "...", "topics": ["..."], "grounded_in": "..."}]}'
+            '"content": "...", "topics": ["..."], "grounded_in": ["short source/project strings"]}]}'
         )
         llm_res = _call_llm_json(prompt, cfg)
         if llm_res and isinstance(llm_res.get("ideas"), list) and llm_res["ideas"]:
-            return llm_res["ideas"][:count]
+            normalized = []
+            for raw in llm_res["ideas"][:count]:
+                if isinstance(raw, dict):
+                    normalized.append(
+                        {
+                            "platform": str(raw.get("platform") or "linkedin"),
+                            "title": str(raw.get("title") or "Post Idea"),
+                            "hook": str(raw.get("hook") or ""),
+                            "content": str(raw.get("content") or ""),
+                            "topics": db.ensure_str_list(raw.get("topics")),
+                            "grounded_in": db.ensure_str_list(raw.get("grounded_in")),
+                        }
+                    )
+            if normalized:
+                return normalized
 
     projects = profile.get("projects") or ["our local-first stack"]
     ideas: list[dict[str, Any]] = []
@@ -434,10 +467,73 @@ def generate_branding_ideas(
                 "hook": hook,
                 "content": content,
                 "topics": [topic],
-                "grounded_in": f"Project: {project} + Trend: {topic}",
+                "grounded_in": [f"Project: {project}", f"Trend: {topic}"],
             }
         )
     return ideas
+
+
+def conversation_to_studio_post(
+    conv: dict[str, Any],
+    profile: dict[str, Any],
+    platform: str = "linkedin",
+    settings: Settings | None = None,
+    lessons: list[str] | None = None,
+) -> dict[str, Any]:
+    """Turn a Radar conversation/trend into a ready-to-edit Studio post."""
+    cfg = settings or get_settings()
+    topics = db.ensure_str_list(conv.get("topics")) or ["AI engineering"]
+    topic = topics[0]
+    projects = db.ensure_str_list(profile.get("projects"))
+    project = projects[0].split("(")[0].strip() if projects else "our current work"
+
+    if cfg.llm_configured:
+        lessons_block = "\nLearned style:\n- " + "\n- ".join(lessons) if lessons else ""
+        prompt = (
+            f"Turn this trending conversation into a {platform} post for {profile.get('name')} ({profile.get('role')}).\n"
+            f"Source ({conv.get('platform')}): title={conv.get('title')!r}, content={conv.get('content', '')[:1000]!r}.\n"
+            f"User projects: {projects}. Voice: {profile.get('voice_style')}.{lessons_block}\n"
+            'Return JSON: {"title": "...", "hook": "...", "content": "...", "topics": ["..."], "grounded_in": ["..."]}'
+        )
+        llm_res = _call_llm_json(prompt, cfg)
+        if llm_res and llm_res.get("content"):
+            return {
+                "platform": platform,
+                "title": str(llm_res.get("title") or conv.get("title") or "Post Draft"),
+                "hook": str(llm_res.get("hook") or ""),
+                "content": str(llm_res["content"]).strip(),
+                "topics": db.ensure_str_list(llm_res.get("topics")) or topics,
+                "grounded_in": db.ensure_str_list(llm_res.get("grounded_in")) or [f"Signal: {conv.get('title', '')[:60]}"],
+                "status": "draft",
+            }
+
+    if platform == "x":
+        hook = f"Interesting signal on {topic} today:"
+        content = (
+            f"{hook}\n\n"
+            f"Saw a great discussion on \"{conv.get('title', topic)}\".\n\n"
+            f"In {project}, the biggest takeaway for us has been keeping workflows simple, local, and measurable.\n\n"
+            f"How are you approaching {topic}?"
+        )
+    else:
+        hook = f"A sharp discussion on {topic} caught my eye today."
+        content = (
+            f"{hook}\n\n"
+            f"Context: {conv.get('title', topic)} ({conv.get('platform', 'feed')}).\n\n"
+            f"While building {project}, we've seen the same pattern: teams get far more leverage from "
+            f"fast feedback loops and clear evaluation than from adding complexity.\n\n"
+            f"What's your experience been with {topic}?"
+        )
+
+    return {
+        "platform": platform,
+        "title": f"{platform.capitalize()} take: {conv.get('title', topic)[:70]}",
+        "hook": hook,
+        "content": content,
+        "topics": topics,
+        "grounded_in": [f"Signal: {conv.get('title', topic)[:60]}", f"Project: {project}"],
+        "status": "draft",
+    }
 
 
 def build_daily_briefing(

@@ -1,10 +1,10 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { Loader2, Save, Wand2 } from 'lucide-react'
+import { Database, Loader2, Save, Sparkles } from 'lucide-react'
 import { api } from '../api/client'
-import type { Profile } from '../types'
+import { asList, type HealthStatus, type Profile } from '../types'
 
-interface ProfileViewProps {
-  onOpenIntake: () => void
+interface SettingsViewProps {
+  health: HealthStatus | null
   onToast: (msg: string, type?: 'success' | 'error') => void
   refreshToken: number
 }
@@ -16,13 +16,11 @@ function toList(value: string): string[] {
     .filter(Boolean)
 }
 
-function fromList(arr?: string[]): string {
-  return (arr || []).join(', ')
-}
-
-export function ProfileView({ onOpenIntake, onToast, refreshToken }: ProfileViewProps) {
+export function SettingsView({ health, onToast, refreshToken }: SettingsViewProps) {
   const [loading, setLoading] = useState(true)
   const [saving, setSaving] = useState(false)
+  const [parsing, setParsing] = useState(false)
+  const [bioInput, setBioInput] = useState('')
   const [error, setError] = useState<string | null>(null)
 
   const [name, setName] = useState('')
@@ -37,31 +35,49 @@ export function ProfileView({ onOpenIntake, onToast, refreshToken }: ProfileView
   const [githubQueriesText, setGithubQueriesText] = useState('')
   const [rssFeedsText, setRssFeedsText] = useState('')
 
+  const applyProfile = (p: Profile) => {
+    setName(p.name || '')
+    setHeadline(p.headline || '')
+    setBackground(p.background || '')
+    setVoiceStyle(p.voice_style || '')
+    setSkillsText(asList(p.skills).join(', '))
+    setInterestsText(asList(p.interests).join(', '))
+    setProjectsText(asList(p.projects).join('\n'))
+    setSubredditsText(asList(p.subreddits).join(', '))
+    setHnQueriesText(asList(p.hn_queries).join(', '))
+    setGithubQueriesText(asList(p.github_queries).join(', '))
+    setRssFeedsText(asList(p.rss_feeds).join('\n'))
+  }
+
   useEffect(() => {
     const load = async () => {
       setLoading(true)
       setError(null)
       try {
         const p = await api.getProfile()
-        setName(p.name || '')
-        setHeadline(p.headline || '')
-        setBackground(p.background || '')
-        setVoiceStyle(p.voice_style || '')
-        setSkillsText(fromList(p.skills))
-        setInterestsText(fromList(p.interests))
-        setProjectsText((p.projects || []).join('\n'))
-        setSubredditsText(fromList(p.subreddits))
-        setHnQueriesText(fromList(p.hn_queries))
-        setGithubQueriesText(fromList(p.github_queries))
-        setRssFeedsText((p.rss_feeds || []).join('\n'))
+        applyProfile(p)
       } catch (err) {
-        setError(err instanceof Error ? err.message : 'Failed to load profile')
+        setError(err instanceof Error ? err.message : 'Failed to load settings')
       } finally {
         setLoading(false)
       }
     }
     load()
   }, [refreshToken])
+
+  const handleAutoFill = async () => {
+    if (!bioInput.trim()) return
+    setParsing(true)
+    try {
+      const parsed = await api.parseProfile(bioInput.trim())
+      applyProfile(parsed)
+      onToast('Auto-filled profile & sources — click Save to persist', 'success')
+    } catch (err) {
+      onToast(err instanceof Error ? err.message : 'Failed to parse bio', 'error')
+    } finally {
+      setParsing(false)
+    }
+  }
 
   const handleSave = async (e: FormEvent) => {
     e.preventDefault()
@@ -88,10 +104,10 @@ export function ProfileView({ onOpenIntake, onToast, refreshToken }: ProfileView
           .filter(Boolean),
       }
       await api.updateProfile(payload)
-      onToast('Profile & ingestion sources saved', 'success')
+      onToast('Settings & sources saved', 'success')
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to save profile')
-      onToast('Failed to save profile', 'error')
+      setError(err instanceof Error ? err.message : 'Failed to save settings')
+      onToast('Failed to save settings', 'error')
     } finally {
       setSaving(false)
     }
@@ -101,42 +117,74 @@ export function ProfileView({ onOpenIntake, onToast, refreshToken }: ProfileView
     return (
       <div className="card" style={{ padding: 40, textAlign: 'center', color: 'var(--text-secondary)' }}>
         <Loader2 size={20} className="spin" />
-        <div style={{ marginTop: 8 }}>Loading profile & sources...</div>
       </div>
     )
   }
 
+  const storageBackend = health?.storage_backend || 'sqlite'
+  const isPostgres = storageBackend.includes('postgres')
+
   return (
     <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: 18, maxWidth: 920 }}>
+      {/* Cloud Persistence Status */}
       <div
         className="card"
         style={{
           display: 'flex',
           alignItems: 'center',
           justifyContent: 'space-between',
-          gap: 14,
+          gap: 12,
           flexWrap: 'wrap',
-          borderColor: 'var(--accent)',
-          background: 'var(--accent-soft)',
         }}
       >
-        <div>
-          <strong style={{ fontSize: 15 }}>Quick AI Onboarding</strong>
-          <div style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 2 }}>
-            Paste a bio, resume, or brain dump and let Domain Intelligence auto-fill your profile
-            and sources.
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+          <Database size={17} />
+          <div>
+            <div style={{ fontSize: 13.5, fontWeight: 600 }}>Cloud Persistence Status</div>
+            <div style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
+              {isPostgres
+                ? 'Connected to Supabase PostgreSQL — your data persists across serverless deployments.'
+                : 'Running on local SQLite. On Vercel, add DATABASE_URL from Supabase so data persists across cold starts.'}
+            </div>
           </div>
         </div>
-        <button type="button" className="btn btn-primary" onClick={onOpenIntake}>
-          <Wand2 size={15} />
-          Tell pagent About You
-        </button>
+        <span className={`badge ${isPostgres ? 'badge-success' : 'badge-warning'}`}>
+          {storageBackend}
+        </span>
+      </div>
+
+      {/* Inline Auto-fill from Bio / Resume */}
+      <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+        <div>
+          <h3 style={{ margin: 0, fontSize: 15 }}>Auto-fill from Bio / Resume</h3>
+          <p style={{ margin: '2px 0 0', fontSize: 12.5, color: 'var(--text-secondary)' }}>
+            Paste your bio, resume, or project notes and let AI populate the fields below.
+          </p>
+        </div>
+        <textarea
+          className="textarea"
+          rows={3}
+          value={bioInput}
+          onChange={(e) => setBioInput(e.target.value)}
+          placeholder="Paste a bio or brain dump here..."
+        />
+        <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+          <button
+            type="button"
+            className="btn"
+            disabled={parsing || !bioInput.trim()}
+            onClick={handleAutoFill}
+          >
+            {parsing ? <Loader2 size={14} className="spin" /> : <Sparkles size={14} />}
+            {parsing ? 'Extracting...' : 'Auto-fill with AI'}
+          </button>
+        </div>
       </div>
 
       {error && <div className="error-banner">{error}</div>}
 
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <h3 style={{ margin: 0, fontSize: 16 }}>Identity & Voice</h3>
+        <h3 style={{ margin: 0, fontSize: 15 }}>Identity &amp; Voice</h3>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           <div>
             <label className="field-label">Your Name</label>
@@ -154,7 +202,7 @@ export function ProfileView({ onOpenIntake, onToast, refreshToken }: ProfileView
         </div>
 
         <div>
-          <label className="field-label">Background & Bio</label>
+          <label className="field-label">Background &amp; Bio</label>
           <textarea
             className="textarea"
             rows={3}
@@ -204,7 +252,7 @@ export function ProfileView({ onOpenIntake, onToast, refreshToken }: ProfileView
       </div>
 
       <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <h3 style={{ margin: 0, fontSize: 16 }}>Live Ingestion Sources</h3>
+        <h3 style={{ margin: 0, fontSize: 15 }}>Live Ingestion Sources</h3>
 
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
           <div>
@@ -252,7 +300,7 @@ export function ProfileView({ onOpenIntake, onToast, refreshToken }: ProfileView
       <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
         <button type="submit" className="btn btn-primary" disabled={saving}>
           {saving ? <Loader2 size={15} className="spin" /> : <Save size={15} />}
-          {saving ? 'Saving...' : 'Save Profile & Sources'}
+          {saving ? 'Saving...' : 'Save Settings & Sources'}
         </button>
       </div>
     </form>

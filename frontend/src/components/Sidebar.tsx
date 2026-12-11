@@ -1,15 +1,14 @@
 import {
-  Activity,
-  Bot,
   HelpCircle,
   LogOut,
-  MessageSquare,
-  Users,
-  Sparkles,
-  UserCog,
-  Sun,
   Moon,
+  PenTool,
   PlusCircle,
+  Radar,
+  Settings,
+  Sun,
+  Users,
+  Zap,
 } from 'lucide-react'
 import type { AuthUser, HealthStatus, NavView } from '../types'
 
@@ -28,13 +27,11 @@ interface SidebarProps {
   onCloseMobile?: () => void
 }
 
-const NAV_ITEMS: { id: NavView; label: string; icon: typeof Activity }[] = [
-  { id: 'briefing', label: 'Daily Pulse', icon: Activity },
-  { id: 'swarm', label: 'Agent Swarm', icon: Bot },
-  { id: 'conversations', label: 'Conversations & Drafts', icon: MessageSquare },
-  { id: 'people', label: 'People & CRM', icon: Users },
-  { id: 'branding', label: 'Personal Branding', icon: Sparkles },
-  { id: 'profile', label: 'Profile & Sources', icon: UserCog },
+const PRIMARY_NAV: { id: NavView; label: string; icon: typeof Zap }[] = [
+  { id: 'today', label: 'Today', icon: Zap },
+  { id: 'radar', label: 'Radar', icon: Radar },
+  { id: 'studio', label: 'Studio', icon: PenTool },
+  { id: 'network', label: 'Network', icon: Users },
 ]
 
 export function Sidebar({
@@ -57,17 +54,17 @@ export function Sidebar({
         <div className="brand-mark">PA</div>
         <div className="brand-text">
           <h1>pagent</h1>
-          <span>Private Agent</span>
+          <span>Marketing &amp; Networking OS</span>
         </div>
       </div>
 
       <button className="btn btn-primary" onClick={onOpenCapture} style={{ width: '100%' }}>
-        <PlusCircle size={16} />
-        Capture LinkedIn / X
+        <PlusCircle size={15} />
+        Capture Post
       </button>
 
       <nav className="nav-list" aria-label="Primary navigation">
-        {NAV_ITEMS.map((item) => {
+        {PRIMARY_NAV.map((item) => {
           const Icon = item.icon
           const active = activeView === item.id
           return (
@@ -79,11 +76,31 @@ export function Sidebar({
                 onCloseMobile?.()
               }}
             >
-              <Icon size={17} />
+              <Icon size={16} />
               <span>{item.label}</span>
             </button>
           )
         })}
+
+        <div
+          style={{
+            margin: '10px 4px 4px',
+            borderTop: '1px solid var(--border-subtle)',
+            paddingTop: 10,
+          }}
+        >
+          <button
+            className={`nav-item ${activeView === 'settings' ? 'active' : ''}`}
+            style={{ width: '100%' }}
+            onClick={() => {
+              onSelectView('settings')
+              onCloseMobile?.()
+            }}
+          >
+            <Settings size={16} />
+            <span>Settings</span>
+          </button>
+        </div>
       </nav>
 
       <div className="sidebar-footer">
@@ -92,7 +109,7 @@ export function Sidebar({
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
-            padding: '6px 10px',
+            padding: '4px 8px',
             fontSize: 12.5,
             color: 'var(--text-secondary)',
           }}

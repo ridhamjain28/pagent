@@ -206,6 +206,7 @@ def test_connectors_parsing() -> None:
 def test_intelligence_offline_fallback() -> None:
     offline_cfg = Settings(
         db_path=":memory:",
+        database_url=None,
         openrouter_api_key=None,
         openrouter_base_url="https://openrouter.ai/api/v1",
         openrouter_model="nvidia/nemotron-3-ultra-550b-a55b:free",
@@ -642,3 +643,75 @@ def test_v2_swarm_research_profile_parse_and_feedback_memory(client: TestClient)
     assert runs_resp.status_code == 200
     assert len(runs_resp.json()) >= 1
     assert len(runs_resp.json()[0]["steps"]) == 7
+
+
+def test_v3_array_coercion_storage_backend_tone_and_to_post(client: TestClient) -> None:
+    # 1. Array coercion helper
+    assert db.ensure_str_list(["a", " b ", ""]) == ["a", "b"]
+    assert db.ensure_str_list('["x", "y"]') == ["x", "y"]
+    assert db.ensure_str_list("Project: A, Trend: B") == ["Project: A", "Trend: B"]
+    assert db.ensure_str_list("line1\nline2") == ["line1", "line2"]
+    assert db.ensure_str_list(None) == []
+
+    # 2. Health reports storage_backend without leaking DATABASE_URL
+    h = client.get("/api/health").json()
+    assert h["storage_backend"] == "sqlite"
+
+    headers = _login_headers(client, "user1", "pagent123")
+
+    # 3. Ingest a conversation
+    manual = client.post(
+        "/api/ingest/manual",
+        headers=headers,
+        json={
+            "platform": "x",
+            "author_name": "Sam Lee",
+            "title": "Why local evals matter",
+            "content": "Running AI agent evals locally in SQLite makes debugging instant.",
+        },
+    )
+    assert manual.status_code == 200
+    conv_id = manual.json()["conversation"]["id"]
+
+    # 4. Regenerate reply with specific tone
+    punchy = client.post(
+        f"/api/conversations/{conv_id}/draft",
+        headers=headers,
+        json={"tone": "punchy"},
+    )
+    assert punchy.status_code == 200
+    assert punchy.json()["tone"] == "punchy"
+
+    # 5. Turn conversation into a Studio post
+    to_post = client.post(
+        f"/api/conversations/{conv_id}/to-post",
+        headers=headers,
+        json={"platform": "linkedin"},
+    )
+    assert to_post.status_code == 200
+    post = to_post.json()
+    assert post["platform"] == "linkedin"
+    assert post["status"] == "draft"
+    assert isinstance(post["grounded_in"], list)
+    assert len(post["grounded_in"]) >= 1
+
+    # 6. Edit & mark post as posted
+    patched = client.patch(
+        f"/api/branding/ideas/{post['id']}",
+        headers=headers,
+        json={"title": "Edited Title", "content": "Edited body", "status": "posted"},
+    )
+    assert patched.status_code == 200
+    assert patched.json()["title"] == "Edited Title"
+    assert patched.json()["status"] == "posted"
+
+    # 7. Branding generate always returns grounded_in as list[str]
+    gen = client.post(
+        "/api/branding/generate",
+        headers=headers,
+        json={"platform": "both", "count": 3},
+    )
+    assert gen.status_code == 200
+    for idea in gen.json():
+        assert isinstance(idea["grounded_in"], list)
+        assert isinstance(idea["topics"], list)

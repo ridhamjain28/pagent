@@ -9,16 +9,16 @@ import {
   Users,
 } from 'lucide-react'
 import { api } from '../api/client'
-import type { Person, RelationshipStage } from '../types'
+import { asList, type Person, type RelationshipStage } from '../types'
 
-interface PeopleViewProps {
+interface NetworkViewProps {
   onToast: (msg: string, type?: 'success' | 'error') => void
   refreshToken: number
 }
 
 const STAGES: RelationshipStage[] = ['discovered', 'engaged', 'connected', 'collaborating']
 
-export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
+export function NetworkView({ onToast, refreshToken }: NetworkViewProps) {
   const [people, setPeople] = useState<Person[]>([])
   const [stageFilter, setStageFilter] = useState<string>('all')
   const [selectedId, setSelectedId] = useState<number | null>(null)
@@ -40,7 +40,7 @@ export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
         setSelectedId(list[0].id)
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to load people')
+      setError(err instanceof Error ? err.message : 'Failed to load Network')
     } finally {
       setLoading(false)
     }
@@ -73,7 +73,7 @@ export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
     try {
       const updated = await api.researchPerson(person.id)
       setPeople((prev) => prev.map((p) => (p.id === person.id ? { ...p, ...updated } : p)))
-      onToast(`Context Research completed for ${person.name}`, 'success')
+      onToast(`Background research complete for ${person.name}`, 'success')
     } catch (err) {
       onToast(err instanceof Error ? err.message : 'Failed to research person', 'error')
     } finally {
@@ -88,9 +88,9 @@ export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
       const res = await api.generateFollowup(person.id)
       const text = res.note || res.content || res.message || res.draft?.content || ''
       setFollowupNote(text)
-      onToast('Generated follow-up / connection note', 'success')
+      onToast('Drafted connection note', 'success')
     } catch (err) {
-      onToast(err instanceof Error ? err.message : 'Failed to generate note', 'error')
+      onToast(err instanceof Error ? err.message : 'Failed to draft note', 'error')
     } finally {
       setWorking(false)
     }
@@ -126,8 +126,10 @@ export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
     if (!followupNote.trim()) return
     await navigator.clipboard.writeText(followupNote)
     setCopied(true)
-    setTimeout(() => setCopied(false), 1800)
+    setTimeout(() => setCopied(false), 1600)
   }
+
+  const sharedInterests = selected ? asList(selected.shared_interests) : []
 
   return (
     <div>
@@ -155,13 +157,12 @@ export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
       {loading ? (
         <div className="card" style={{ padding: 40, textAlign: 'center', color: 'var(--text-secondary)' }}>
           <Loader2 size={20} className="spin" />
-          <div style={{ marginTop: 8 }}>Loading relationships...</div>
         </div>
       ) : filtered.length === 0 ? (
         <div className="empty-state">
           <Users size={28} />
           <h3>No people in this stage</h3>
-          <p>Sync sources or capture a LinkedIn / X post to automatically discover relevant people.</p>
+          <p>Run agents in Radar or capture a LinkedIn / X post to discover relevant peers.</p>
         </div>
       ) : (
         <div className="split-pane">
@@ -242,12 +243,12 @@ export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
                 <div
                   style={{
                     padding: '10px 12px',
-                    borderRadius: 10,
+                    borderRadius: 8,
                     background: 'var(--accent-soft)',
                     fontSize: 13,
                   }}
                 >
-                  <strong>Why connect:</strong> {selected.relevance_reason}
+                  <strong>Why They Matter:</strong> {selected.relevance_reason}
                 </div>
               )}
 
@@ -255,22 +256,22 @@ export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
                 <div
                   style={{
                     padding: '10px 12px',
-                    borderRadius: 10,
+                    borderRadius: 8,
                     background: 'var(--info-soft)',
                     fontSize: 13,
                     whiteSpace: 'pre-wrap',
                   }}
                 >
-                  <strong>Context Brief:</strong> {selected.context_brief}
+                  <strong>Background Brief:</strong> {selected.context_brief}
                 </div>
               )}
 
-              {selected.shared_interests && selected.shared_interests.length > 0 && (
+              {sharedInterests.length > 0 && (
                 <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, alignItems: 'center' }}>
                   <span style={{ fontSize: 12, color: 'var(--text-secondary)' }}>
                     Shared interests:
                   </span>
-                  {selected.shared_interests.map((interest, idx) => (
+                  {sharedInterests.map((interest, idx) => (
                     <span key={idx} className="badge badge-success">
                       {interest}
                     </span>
@@ -280,20 +281,22 @@ export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
 
               <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
                 <button
+                  type="button"
                   className="btn"
                   onClick={() => handleResearchPerson(selected)}
                   disabled={researching}
                 >
                   {researching ? <Loader2 size={15} className="spin" /> : <Search size={15} />}
-                  {researching ? 'Researching...' : 'Research Person'}
+                  {researching ? 'Researching...' : 'Research Background'}
                 </button>
                 <button
+                  type="button"
                   className="btn btn-primary"
                   onClick={() => handleDraftFollowup(selected)}
                   disabled={working}
                 >
                   {working ? <Loader2 size={15} className="spin" /> : <Sparkles size={15} />}
-                  Draft Follow-up / Connection Note
+                  Draft Connection Note / Follow-up
                 </button>
               </div>
 
@@ -302,7 +305,7 @@ export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
                   className="card"
                   style={{
                     background: 'var(--bg-surface-elevated)',
-                    borderColor: 'var(--accent)',
+                    borderColor: 'var(--border-strong)',
                   }}
                 >
                   <div
@@ -314,7 +317,7 @@ export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
                     }}
                   >
                     <span className="badge badge-accent">Suggested Note</span>
-                    <button className="btn btn-sm" onClick={handleCopyFollowup}>
+                    <button type="button" className="btn btn-sm" onClick={handleCopyFollowup}>
                       {copied ? <Check size={13} /> : <Copy size={13} />}
                       {copied ? 'Copied' : 'Copy'}
                     </button>
@@ -359,7 +362,7 @@ export function PeopleView({ onToast, refreshToken }: PeopleViewProps) {
                         key={item.id}
                         style={{
                           padding: '10px 12px',
-                          borderRadius: 9,
+                          borderRadius: 8,
                           background: 'var(--bg-surface-elevated)',
                           fontSize: 13,
                         }}

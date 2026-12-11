@@ -7,12 +7,11 @@ import { IntakeModal } from './components/IntakeModal'
 import { Sidebar } from './components/Sidebar'
 import { TutorialModal } from './components/TutorialModal'
 import type { AuthUser, HealthStatus, NavView } from './types'
-import { BriefingView } from './views/BriefingView'
-import { BrandingView } from './views/BrandingView'
-import { ConversationsView } from './views/ConversationsView'
-import { PeopleView } from './views/PeopleView'
-import { ProfileView } from './views/ProfileView'
-import { SwarmView } from './views/SwarmView'
+import { NetworkView } from './views/NetworkView'
+import { RadarView } from './views/RadarView'
+import { SettingsView } from './views/SettingsView'
+import { StudioView } from './views/StudioView'
+import { TodayView } from './views/TodayView'
 
 interface ToastItem {
   id: number
@@ -21,29 +20,25 @@ interface ToastItem {
 }
 
 const VIEW_HEADERS: Record<NavView, { title: string; subtitle: string }> = {
-  briefing: {
-    title: 'Daily Pulse',
-    subtitle: 'Your private intelligence briefing and source sync hub',
+  today: {
+    title: 'Today',
+    subtitle: 'Your daily action queue — capture posts, pick a tone, and approve replies',
   },
-  swarm: {
-    title: '7-Agent Swarm Center',
-    subtitle: 'Run and inspect all 7 specialized pagent AI helpers',
+  radar: {
+    title: 'Radar',
+    subtitle: 'Live trends, conversations, and your 7-agent discovery swarm',
   },
-  conversations: {
-    title: 'Conversations & Drafts',
-    subtitle: 'Review high-signal threads, context briefs, and learned-style replies',
+  studio: {
+    title: 'Studio',
+    subtitle: 'Write, edit, and ship LinkedIn posts and X threads grounded in your work',
   },
-  people: {
-    title: 'People & Relationships',
-    subtitle: 'Mini-CRM with context research for discovered builders and peers',
+  network: {
+    title: 'Network',
+    subtitle: 'Discovered people, background research, and connection notes',
   },
-  branding: {
-    title: 'Personal Branding',
-    subtitle: 'LinkedIn posts, X threads, and tech discussions grounded in your work',
-  },
-  profile: {
-    title: 'Profile & Sources',
-    subtitle: 'Configure your background, voice, and live feeds',
+  settings: {
+    title: 'Settings',
+    subtitle: 'Profile, voice style, live sources, and cloud persistence',
   },
 }
 
@@ -52,7 +47,7 @@ export function App() {
   const [authChecking, setAuthChecking] = useState(true)
   const [tutorialOpen, setTutorialOpen] = useState(false)
 
-  const [activeView, setActiveView] = useState<NavView>('briefing')
+  const [activeView, setActiveView] = useState<NavView>('today')
   const [theme, setTheme] = useState<'dark' | 'light'>('dark')
   const [health, setHealth] = useState<HealthStatus | null>(null)
   const [healthError, setHealthError] = useState(false)
@@ -125,7 +120,7 @@ export function App() {
 
   const handleAuthenticated = (authedUser: AuthUser) => {
     setUser(authedUser)
-    setActiveView('briefing')
+    setActiveView('today')
     setRefreshToken((n) => n + 1)
     if (!authedUser.tutorial_completed) {
       setTutorialOpen(true)
@@ -217,28 +212,30 @@ export function App() {
         </header>
 
         <div className="content-scroll">
-          {activeView === 'briefing' && (
-            <BriefingView
+          {activeView === 'today' && (
+            <TodayView
               onNavigate={setActiveView}
               onOpenIntake={() => setIntakeOpen(true)}
-              onToast={pushToast}
-            />
-          )}
-          {activeView === 'swarm' && <SwarmView onToast={pushToast} />}
-          {activeView === 'conversations' && (
-            <ConversationsView
-              onOpenCapture={() => setCaptureOpen(true)}
               onToast={pushToast}
               refreshToken={refreshToken}
             />
           )}
-          {activeView === 'people' && (
-            <PeopleView onToast={pushToast} refreshToken={refreshToken} />
+          {activeView === 'radar' && (
+            <RadarView
+              onNavigate={setActiveView}
+              onToast={pushToast}
+              refreshToken={refreshToken}
+            />
           )}
-          {activeView === 'branding' && <BrandingView onToast={pushToast} />}
-          {activeView === 'profile' && (
-            <ProfileView
-              onOpenIntake={() => setIntakeOpen(true)}
+          {activeView === 'studio' && (
+            <StudioView onToast={pushToast} refreshToken={refreshToken} />
+          )}
+          {activeView === 'network' && (
+            <NetworkView onToast={pushToast} refreshToken={refreshToken} />
+          )}
+          {activeView === 'settings' && (
+            <SettingsView
+              health={health}
               onToast={pushToast}
               refreshToken={refreshToken}
             />

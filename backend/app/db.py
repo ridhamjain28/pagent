@@ -1,8 +1,9 @@
-"""SQLite database initialization and multi-user data access helpers for pagent."""
+"""Database initialization and multi-user data access helpers (SQLite + Supabase PostgreSQL)."""
 
 from __future__ import annotations
 
 import json
+import re
 import sqlite3
 from contextlib import contextmanager
 from datetime import datetime, timezone
@@ -17,23 +18,126 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
+def ensure_str_list(val: Any) -> list[str]:
+    """Coerce list, JSON array string, comma/newline string, or None into list[str]."""
+    if val is None:
+        return []
+    if isinstance(val, list):
+        return [str(x).strip() for x in val if str(x).strip()]
+    if isinstance(val, tuple | set):
+        return [str(x).strip() for x in val if str(x).strip()]
+    if isinstance(val, str):
+        s = val.strip()
+        if not s:
+            return []
+        if s.startswith("["):
+            try:
+                parsed = json.loads(s)
+                if isinstance(parsed, list):
+                    return [str(x).strip() for x in parsed if str(x).strip()]
+            except json.JSONDecodeError:
+                pass
+        parts = [p.strip() for p in s.replace("\n", ",").split(",")]
+        return [p for p in parts if p]
+    return [str(val).strip()] if str(val).strip() else []
+
+
 def _json_dumps(value: Any) -> str:
-    return json.dumps(value or [])
+    return json.dumps(ensure_str_list(value))
 
 
-def _json_loads(value: str | None, default: Any = None) -> Any:
-    if not value:
+def _json_loads(value: Any, default: Any = None) -> Any:
+    if value is None or value == "":
         return [] if default is None else default
+    if isinstance(value, (list, dict)):
+        return value
     try:
         return json.loads(value)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, TypeError):
         return [] if default is None else default
+
+
+class _PgCursorWrapper:
+    """Minimal cursor wrapper giving psycopg cursors sqlite3.Cursor compatibility (lastrowid + ? params)."""
+
+    def __init__(self, cur: Any, lastrowid: int | None = None) -> None:
+        self._cur = cur
+        self.lastrowid = lastrowid
+
+    def fetchone(self) -> Any:
+        return self._cur.fetchone()
+
+    def fetchall(self) -> list[Any]:
+        return self._cur.fetchall()
+
+
+class _PgConnWrapper:
+    """Minimal connection wrapper giving psycopg connections sqlite3.Connection compatibility."""
+
+    def __init__(self, pg_conn: Any) -> None:
+        self._conn = pg_conn
+
+    @staticmethod
+    def _translate_sql(sql: str) -> str:
+        # Convert SQLite ? placeholders to %s
+        return sql.replace("?", "%s")
+
+    def execute(self, sql: str, params: tuple[Any, ...] | list[Any] = ()) -> _PgCursorWrapper:
+        pg_sql = self._translate_sql(sql).strip()
+        is_insert = pg_sql.upper().startswith("INSERT INTO")
+        has_returning = "RETURNING" in pg_sql.upper()
+        if is_insert and not has_returning:
+            pg_sql = f"{pg_sql.rstrip(';')} RETURNING id"
+        cur = self._conn.execute(pg_sql, tuple(params) if params else None)
+        lastrowid: int | None = None
+        if is_insert and not has_returning:
+            row = cur.fetchone()
+            if row and "id" in row:
+                lastrowid = int(row["id"])
+        return _PgCursorWrapper(cur, lastrowid=lastrowid)
+
+    def executescript(self, script: str) -> None:
+        # Convert SQLite DDL to PostgreSQL DDL and execute statement-by-statement
+        pg_script = (
+            script.replace("INTEGER PRIMARY KEY AUTOINCREMENT", "SERIAL PRIMARY KEY")
+            .replace("REAL NOT NULL", "DOUBLE PRECISION NOT NULL")
+        )
+        for stmt in pg_script.split(";"):
+            clean = stmt.strip()
+            if clean:
+                self._conn.execute(clean)
+
+    def commit(self) -> None:
+        self._conn.commit()
+
+    def rollback(self) -> None:
+        self._conn.rollback()
+
+    def close(self) -> None:
+        self._conn.close()
 
 
 @contextmanager
-def get_conn(db_path: str | None = None) -> Iterator[sqlite3.Connection]:
-    """Open a SQLite connection with row factory and foreign keys enabled."""
-    path = db_path or get_settings().db_path
+def get_conn(db_path: str | None = None) -> Iterator[Any]:
+    """Open a PostgreSQL (if DATABASE_URL set) or SQLite connection with row/dict access."""
+    cfg = get_settings()
+    if cfg.database_url and db_path is None:
+        import psycopg
+        from psycopg.rows import dict_row
+
+        pg_conn = psycopg.connect(cfg.database_url, row_factory=dict_row)
+        wrapper = _PgConnWrapper(pg_conn)
+        try:
+            yield wrapper
+            wrapper.commit()
+        except Exception:
+            wrapper.rollback()
+            raise
+        finally:
+            wrapper.close()
+        return
+
+    path = db_path or cfg.db_path
     Path(path).parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, check_same_thread=False)
     conn.row_factory = sqlite3.Row
@@ -67,8 +171,9 @@ def init_db(db_path: str | None = None) -> str:
     """Create tables if missing and seed only user1 and user2 with empty workspaces."""
     from app.auth import hash_password
 
-    path = db_path or get_settings().db_path
-    with get_conn(path) as conn:
+    cfg = get_settings()
+    path = db_path or cfg.db_path
+    with get_conn(db_path) as conn:
         conn.executescript(
             """
             CREATE TABLE IF NOT EXISTS users (
@@ -168,7 +273,7 @@ def init_db(db_path: str | None = None) -> str:
                 hook TEXT NOT NULL DEFAULT '',
                 content TEXT NOT NULL,
                 topics TEXT NOT NULL DEFAULT '[]',
-                grounded_in TEXT NOT NULL DEFAULT '',
+                grounded_in TEXT NOT NULL DEFAULT '[]',
                 status TEXT NOT NULL DEFAULT 'idea',
                 created_at TEXT NOT NULL
             );
@@ -225,7 +330,7 @@ def init_db(db_path: str | None = None) -> str:
     return path
 
 
-def _row_to_user(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_user(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
         "username": row["username"],
@@ -236,7 +341,7 @@ def _row_to_user(row: sqlite3.Row) -> dict[str, Any]:
 
 
 def create_user(
-    conn: sqlite3.Connection,
+    conn: Any,
     username: str,
     password_hash: str,
     display_name: str | None = None,
@@ -252,7 +357,6 @@ def create_user(
         (clean_username, password_hash, clean_display, now),
     )
     user_id = int(cur.lastrowid)
-    # Create an empty profile for the user
     conn.execute(
         """
         INSERT INTO profiles (
@@ -266,41 +370,41 @@ def create_user(
     return _row_to_user(row)
 
 
-def get_user_by_username(conn: sqlite3.Connection, username: str) -> sqlite3.Row | None:
+def get_user_by_username(conn: Any, username: str) -> Any | None:
     return conn.execute(
         "SELECT * FROM users WHERE lower(username) = lower(?)", (username.strip(),)
     ).fetchone()
 
 
-def get_user_by_id(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
+def get_user_by_id(conn: Any, user_id: int) -> dict[str, Any] | None:
     row = conn.execute("SELECT * FROM users WHERE id = ?", (user_id,)).fetchone()
     return _row_to_user(row) if row else None
 
 
-def mark_tutorial_completed(conn: sqlite3.Connection, user_id: int) -> dict[str, Any] | None:
+def mark_tutorial_completed(conn: Any, user_id: int) -> dict[str, Any] | None:
     conn.execute("UPDATE users SET tutorial_completed = 1 WHERE id = ?", (user_id,))
     return get_user_by_id(conn, user_id)
 
 
-def _row_to_profile(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_profile(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
         "name": row["name"],
         "role": row["role"],
         "bio": row["bio"],
-        "skills": _json_loads(row["skills"]),
-        "interests": _json_loads(row["interests"]),
-        "projects": _json_loads(row["projects"]),
+        "skills": ensure_str_list(_json_loads(row["skills"])),
+        "interests": ensure_str_list(_json_loads(row["interests"])),
+        "projects": ensure_str_list(_json_loads(row["projects"])),
         "voice_style": row["voice_style"],
-        "subreddits": _json_loads(row["subreddits"]),
-        "hn_queries": _json_loads(row["hn_queries"]),
-        "github_queries": _json_loads(row["github_queries"]),
-        "rss_feeds": _json_loads(row["rss_feeds"]),
+        "subreddits": ensure_str_list(_json_loads(row["subreddits"])),
+        "hn_queries": ensure_str_list(_json_loads(row["hn_queries"])),
+        "github_queries": ensure_str_list(_json_loads(row["github_queries"])),
+        "rss_feeds": ensure_str_list(_json_loads(row["rss_feeds"])),
         "updated_at": row["updated_at"],
     }
 
 
-def get_profile(conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
+def get_profile(conn: Any, user_id: int) -> dict[str, Any]:
     row = conn.execute("SELECT * FROM profiles WHERE user_id = ?", (user_id,)).fetchone()
     if not row:
         now = utc_now()
@@ -319,7 +423,7 @@ def get_profile(conn: sqlite3.Connection, user_id: int) -> dict[str, Any]:
     return _row_to_profile(row)
 
 
-def update_profile(conn: sqlite3.Connection, user_id: int, updates: dict[str, Any]) -> dict[str, Any]:
+def update_profile(conn: Any, user_id: int, updates: dict[str, Any]) -> dict[str, Any]:
     current = get_profile(conn, user_id)
     merged = {**current, **{k: v for k, v in updates.items() if v is not None}}
     now = utc_now()
@@ -349,7 +453,7 @@ def update_profile(conn: sqlite3.Connection, user_id: int, updates: dict[str, An
     return get_profile(conn, user_id)
 
 
-def _row_to_draft(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_draft(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
         "conversation_id": row["conversation_id"],
@@ -364,7 +468,7 @@ def _row_to_draft(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _row_to_conversation(row: sqlite3.Row, drafts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def _row_to_conversation(row: Any, drafts: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return {
         "id": row["id"],
         "external_id": row["external_id"],
@@ -378,7 +482,7 @@ def _row_to_conversation(row: sqlite3.Row, drafts: list[dict[str, Any]] | None =
         "relevance_score": row["relevance_score"],
         "relevance_reason": row["relevance_reason"],
         "context_brief": row["context_brief"] or "",
-        "topics": _json_loads(row["topics"]),
+        "topics": ensure_str_list(_json_loads(row["topics"])),
         "status": row["status"],
         "published_at": row["published_at"],
         "created_at": row["created_at"],
@@ -386,7 +490,7 @@ def _row_to_conversation(row: sqlite3.Row, drafts: list[dict[str, Any]] | None =
     }
 
 
-def _row_to_interaction(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_interaction(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
         "person_id": row["person_id"],
@@ -397,7 +501,7 @@ def _row_to_interaction(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def _row_to_person(row: sqlite3.Row, interactions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+def _row_to_person(row: Any, interactions: list[dict[str, Any]] | None = None) -> dict[str, Any]:
     return {
         "id": row["id"],
         "name": row["name"],
@@ -407,9 +511,9 @@ def _row_to_person(row: sqlite3.Row, interactions: list[dict[str, Any]] | None =
         "role_or_bio": row["role_or_bio"],
         "relevance_reason": row["relevance_reason"],
         "context_brief": row["context_brief"] or "",
-        "shared_interests": _json_loads(row["shared_interests"]),
+        "shared_interests": ensure_str_list(_json_loads(row["shared_interests"])),
         "stage": row["stage"],
-        "topics": _json_loads(row["topics"]),
+        "topics": ensure_str_list(_json_loads(row["topics"])),
         "last_interaction_at": row["last_interaction_at"],
         "created_at": row["created_at"],
         "updated_at": row["updated_at"],
@@ -417,22 +521,28 @@ def _row_to_person(row: sqlite3.Row, interactions: list[dict[str, Any]] | None =
     }
 
 
-def _row_to_branding_idea(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_branding_idea(row: Any) -> dict[str, Any]:
+    raw_grounded = row["grounded_in"]
+    # Handle legacy string or JSON list cleanly
+    if isinstance(raw_grounded, str) and raw_grounded.strip().startswith("["):
+        grounded_list = ensure_str_list(_json_loads(raw_grounded))
+    else:
+        grounded_list = ensure_str_list(raw_grounded)
     return {
         "id": row["id"],
         "platform": row["platform"],
         "title": row["title"],
         "hook": row["hook"],
         "content": row["content"],
-        "topics": _json_loads(row["topics"]),
-        "grounded_in": row["grounded_in"],
+        "topics": ensure_str_list(_json_loads(row["topics"])),
+        "grounded_in": grounded_list,
         "status": row["status"],
         "created_at": row["created_at"],
     }
 
 
 def upsert_conversation(
-    conn: sqlite3.Connection, user_id: int, data: dict[str, Any]
+    conn: Any, user_id: int, data: dict[str, Any]
 ) -> tuple[dict[str, Any], bool]:
     """Insert or return existing conversation by (user_id, platform, external_id)."""
     ext_id = data.get("external_id")
@@ -484,7 +594,7 @@ def upsert_conversation(
 
 
 def list_conversations(
-    conn: sqlite3.Connection,
+    conn: Any,
     user_id: int,
     platform: str | None = None,
     status: str | None = None,
@@ -515,7 +625,7 @@ def list_conversations(
 
 
 def get_conversation(
-    conn: sqlite3.Connection, user_id: int, conversation_id: int
+    conn: Any, user_id: int, conversation_id: int
 ) -> dict[str, Any] | None:
     row = conn.execute(
         "SELECT * FROM conversations WHERE id = ? AND user_id = ?",
@@ -534,7 +644,7 @@ def get_conversation(
 
 
 def update_conversation_context(
-    conn: sqlite3.Connection, user_id: int, conversation_id: int, context_brief: str
+    conn: Any, user_id: int, conversation_id: int, context_brief: str
 ) -> dict[str, Any] | None:
     if not get_conversation(conn, user_id, conversation_id):
         return None
@@ -546,7 +656,7 @@ def update_conversation_context(
 
 
 def upsert_person(
-    conn: sqlite3.Connection, user_id: int, data: dict[str, Any]
+    conn: Any, user_id: int, data: dict[str, Any]
 ) -> tuple[dict[str, Any], bool]:
     """Find person by (user_id, platform, handle/name) or insert new."""
     platform = data.get("platform") or "other"
@@ -566,8 +676,8 @@ def upsert_person(
         ).fetchone()
 
     if existing:
-        old_topics = _json_loads(existing["topics"])
-        new_topics = list(dict.fromkeys([*old_topics, *(data.get("topics") or [])]))[:8]
+        old_topics = ensure_str_list(_json_loads(existing["topics"]))
+        new_topics = list(dict.fromkeys([*old_topics, *ensure_str_list(data.get("topics"))]))[:8]
         now = utc_now()
         conn.execute(
             """
@@ -621,7 +731,7 @@ def upsert_person(
 
 
 def get_person_interactions(
-    conn: sqlite3.Connection, user_id: int, person_id: int
+    conn: Any, user_id: int, person_id: int
 ) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT * FROM interactions WHERE user_id = ? AND person_id = ? ORDER BY id DESC",
@@ -631,7 +741,7 @@ def get_person_interactions(
 
 
 def list_people(
-    conn: sqlite3.Connection, user_id: int, stage: str | None = None
+    conn: Any, user_id: int, stage: str | None = None
 ) -> list[dict[str, Any]]:
     query = "SELECT * FROM people WHERE user_id = ?"
     params: list[Any] = [user_id]
@@ -643,7 +753,7 @@ def list_people(
     return [_row_to_person(r, get_person_interactions(conn, user_id, r["id"])) for r in rows]
 
 
-def get_person(conn: sqlite3.Connection, user_id: int, person_id: int) -> dict[str, Any] | None:
+def get_person(conn: Any, user_id: int, person_id: int) -> dict[str, Any] | None:
     row = conn.execute(
         "SELECT * FROM people WHERE id = ? AND user_id = ?", (person_id, user_id)
     ).fetchone()
@@ -653,7 +763,7 @@ def get_person(conn: sqlite3.Connection, user_id: int, person_id: int) -> dict[s
 
 
 def update_person(
-    conn: sqlite3.Connection, user_id: int, person_id: int, updates: dict[str, Any]
+    conn: Any, user_id: int, person_id: int, updates: dict[str, Any]
 ) -> dict[str, Any] | None:
     current = get_person(conn, user_id, person_id)
     if not current:
@@ -688,7 +798,7 @@ def update_person(
 
 
 def add_interaction(
-    conn: sqlite3.Connection,
+    conn: Any,
     user_id: int,
     person_id: int,
     interaction_type: str,
@@ -717,7 +827,7 @@ def add_interaction(
     return _row_to_interaction(row)
 
 
-def create_draft(conn: sqlite3.Connection, user_id: int, data: dict[str, Any]) -> dict[str, Any]:
+def create_draft(conn: Any, user_id: int, data: dict[str, Any]) -> dict[str, Any]:
     now = utc_now()
     cur = conn.execute(
         """
@@ -743,7 +853,7 @@ def create_draft(conn: sqlite3.Connection, user_id: int, data: dict[str, Any]) -
 
 
 def list_drafts(
-    conn: sqlite3.Connection, user_id: int, status: str | None = None
+    conn: Any, user_id: int, status: str | None = None
 ) -> list[dict[str, Any]]:
     query = "SELECT * FROM drafts WHERE user_id = ?"
     params: list[Any] = [user_id]
@@ -756,7 +866,7 @@ def list_drafts(
 
 
 def update_draft(
-    conn: sqlite3.Connection, user_id: int, draft_id: int, updates: dict[str, Any]
+    conn: Any, user_id: int, draft_id: int, updates: dict[str, Any]
 ) -> dict[str, Any] | None:
     row = conn.execute(
         "SELECT * FROM drafts WHERE id = ? AND user_id = ?", (draft_id, user_id)
@@ -782,7 +892,7 @@ def update_draft(
             (row["conversation_id"], user_id),
         ).fetchone()
         if conv_row:
-            conv_topics = _json_loads(conv_row["topics"])
+            conv_topics = ensure_str_list(_json_loads(conv_row["topics"]))
 
     if new_status in ("approved", "published") and row["status"] != new_status:
         if row["conversation_id"]:
@@ -856,7 +966,7 @@ def update_draft(
 
 
 def create_branding_idea(
-    conn: sqlite3.Connection, user_id: int, data: dict[str, Any]
+    conn: Any, user_id: int, data: dict[str, Any]
 ) -> dict[str, Any]:
     now = utc_now()
     cur = conn.execute(
@@ -871,7 +981,7 @@ def create_branding_idea(
             data.get("hook") or "",
             data["content"],
             _json_dumps(data.get("topics") or []),
-            data.get("grounded_in") or "",
+            _json_dumps(data.get("grounded_in") or []),
             data.get("status") or "idea",
             now,
         ),
@@ -881,7 +991,7 @@ def create_branding_idea(
 
 
 def list_branding_ideas(
-    conn: sqlite3.Connection, user_id: int, platform: str | None = None
+    conn: Any, user_id: int, platform: str | None = None
 ) -> list[dict[str, Any]]:
     query = "SELECT * FROM branding_ideas WHERE user_id = ?"
     params: list[Any] = [user_id]
@@ -894,18 +1004,20 @@ def list_branding_ideas(
 
 
 def update_branding_idea(
-    conn: sqlite3.Connection, user_id: int, idea_id: int, updates: dict[str, Any]
+    conn: Any, user_id: int, idea_id: int, updates: dict[str, Any]
 ) -> dict[str, Any] | None:
     row = conn.execute(
         "SELECT * FROM branding_ideas WHERE id = ? AND user_id = ?", (idea_id, user_id)
     ).fetchone()
     if not row:
         return None
+    new_title = updates.get("title") if updates.get("title") is not None else row["title"]
     new_status = updates.get("status") or row["status"]
     new_content = updates.get("content") if updates.get("content") is not None else row["content"]
+    new_platform = updates.get("platform") or row["platform"]
     conn.execute(
-        "UPDATE branding_ideas SET status = ?, content = ? WHERE id = ? AND user_id = ?",
-        (new_status, new_content, idea_id, user_id),
+        "UPDATE branding_ideas SET title = ?, status = ?, content = ?, platform = ? WHERE id = ? AND user_id = ?",
+        (new_title, new_status, new_content, new_platform, idea_id, user_id),
     )
     updated = conn.execute(
         "SELECT * FROM branding_ideas WHERE id = ? AND user_id = ?", (idea_id, user_id)
@@ -913,7 +1025,7 @@ def update_branding_idea(
     return _row_to_branding_idea(updated)
 
 
-def create_swarm_run(conn: sqlite3.Connection, user_id: int) -> int:
+def create_swarm_run(conn: Any, user_id: int) -> int:
     now = utc_now()
     cur = conn.execute(
         "INSERT INTO swarm_runs (user_id, status, started_at, summary) VALUES (?, 'running', ?, '')",
@@ -922,7 +1034,7 @@ def create_swarm_run(conn: sqlite3.Connection, user_id: int) -> int:
     return int(cur.lastrowid)
 
 
-def finish_swarm_run(conn: sqlite3.Connection, run_id: int, status: str, summary: str) -> None:
+def finish_swarm_run(conn: Any, run_id: int, status: str, summary: str) -> None:
     now = utc_now()
     conn.execute(
         "UPDATE swarm_runs SET status = ?, finished_at = ?, summary = ? WHERE id = ?",
@@ -931,7 +1043,7 @@ def finish_swarm_run(conn: sqlite3.Connection, run_id: int, status: str, summary
 
 
 def create_agent_step(
-    conn: sqlite3.Connection,
+    conn: Any,
     run_id: int,
     agent_name: str,
     role: str,
@@ -965,7 +1077,7 @@ def create_agent_step(
     return _row_to_agent_step(row)
 
 
-def _row_to_agent_step(row: sqlite3.Row) -> dict[str, Any]:
+def _row_to_agent_step(row: Any) -> dict[str, Any]:
     return {
         "id": row["id"],
         "run_id": row["run_id"],
@@ -980,7 +1092,7 @@ def _row_to_agent_step(row: sqlite3.Row) -> dict[str, Any]:
     }
 
 
-def get_swarm_run(conn: sqlite3.Connection, user_id: int, run_id: int) -> dict[str, Any] | None:
+def get_swarm_run(conn: Any, user_id: int, run_id: int) -> dict[str, Any] | None:
     row = conn.execute(
         "SELECT * FROM swarm_runs WHERE id = ? AND user_id = ?", (run_id, user_id)
     ).fetchone()
@@ -1000,7 +1112,7 @@ def get_swarm_run(conn: sqlite3.Connection, user_id: int, run_id: int) -> dict[s
     }
 
 
-def list_swarm_runs(conn: sqlite3.Connection, user_id: int, limit: int = 10) -> list[dict[str, Any]]:
+def list_swarm_runs(conn: Any, user_id: int, limit: int = 10) -> list[dict[str, Any]]:
     rows = conn.execute(
         "SELECT id FROM swarm_runs WHERE user_id = ? ORDER BY id DESC LIMIT ?",
         (user_id, limit),
